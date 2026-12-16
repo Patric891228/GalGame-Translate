@@ -55,6 +55,12 @@ class OcrTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bench_ocr.parse_crop(bad)
 
+    def test_load_crops(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(bench_ocr.load_crops(Path(tmp)), {})
+            (Path(tmp) / "crops.json").write_text('{"a.png": "0,0.5,1,0.5"}', encoding="utf-8")
+            self.assertEqual(bench_ocr.load_crops(Path(tmp)), {"a.png": (0, 0.5, 1, 0.5)})
+
 
 class TranslateTest(unittest.TestCase):
     samples = ROOT / "samples" / "dialogue.json"

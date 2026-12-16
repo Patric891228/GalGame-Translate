@@ -43,6 +43,7 @@ python -m galgame_translate bench-ocr screenshots --crop 0,0.7,1,0.3
 ```
 
 - `--crop` 是字幕區的左、上、寬、高，以畫面比例表示。
+- 不同遊戲的字幕區不同時，在資料夾放 `crops.json`，例如 `{"a.png": "0,0.7,1,0.3"}`。
 - 截圖旁放同名的 `.txt`（正確原文），就會計算字元錯誤率。
 - 其他引擎：安裝 `paddle` 或 `manga` 選項後，加上 `--engines meiki paddle manga`。
 

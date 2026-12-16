@@ -1,9 +1,11 @@
 """用同一批遊戲截圖比較多個 OCR 引擎的準確度與速度。
 
 截圖旁若有同名 .txt（UTF-8，內容為正確原文），就會計算字元錯誤率。
+資料夾裡若有 crops.json（{"檔名": "左,上,寬,高"}），該圖會改用自己的字幕區。
 """
 
 import csv
+import json
 import statistics
 import time
 import unicodedata
@@ -78,6 +80,14 @@ def crop_image(image, crop: tuple[float, float, float, float]):
     return image[int(y * height) : int((y + h) * height), int(x * width) : int((x + w) * width)]
 
 
+def load_crops(folder: Path) -> dict[str, tuple[float, float, float, float]]:
+    path = folder / "crops.json"
+    if not path.exists():
+        return {}
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    return {name: parse_crop(value) for name, value in data.items()}
+
+
 def load_image(path: Path):
     import cv2
     import numpy as np
@@ -93,7 +103,8 @@ def run(folder: Path, engines: list[str], crop, output: Path) -> list[dict]:
     paths = sorted(p for p in folder.iterdir() if p.suffix.lower() in IMAGE_SUFFIXES)
     if not paths:
         raise ValueError(f"{folder} 裡沒有圖片")
-    images = {p: crop_image(load_image(p), crop) for p in paths}
+    crops = load_crops(folder)
+    images = {p: crop_image(load_image(p), crops.get(p.name, crop)) for p in paths}
     rows = []
     for name in engines:
         try:
