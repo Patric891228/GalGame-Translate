@@ -1,0 +1,7 @@
+__pycache__/
+*.egg-info/
+.venv/
+# 模型、測試結果與遊戲截圖不進版控（repo 為公開）
+models/
+results/
+screenshots/

@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "galgame-translate"
+version = "0.0.1"
+description = "日文 GalGame 即時翻譯成繁體中文，全程在本機執行"
+requires-python = ">=3.10"
+dependencies = ["psutil"]
+
+[project.optional-dependencies]
+meiki = ["meikiocr"]
+paddle = ["paddleocr", "onnxruntime"]
+manga = ["manga-ocr"]
+sakura = ["opencc"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
