@@ -23,8 +23,14 @@ def control(title, kind="Button"):
     return window.child_window(title=title, control_type=kind)
 
 
-def read(title):
-    return control(title, "Edit").wrapper_object().iface_value.CurrentValue
+def editor(index):
+    """0 是日文原文，1 是中文譯文，依左右位置排列。"""
+    found = [c for c in window.descendants() if c.element_info.class_name == "QPlainTextEdit"]
+    return sorted(found, key=lambda c: c.rectangle().left)[index]
+
+
+def read(index):
+    return editor(index).iface_text.DocumentRange.GetText(-1).strip()
 
 
 def wait(condition, seconds, what):
@@ -56,12 +62,14 @@ try:
     shot("2-download")
     wait(lambda: control("停止").exists(), 600, "下載並啟動模型")
 
-    edit = control("日文原文", "Edit")
-    edit.click_input()
-    edit.wrapper_object().iface_value.SetValue("先輩、今日も一緒に帰りませんか？")
+    for c in window.descendants():
+        print(c.element_info.control_type, c.element_info.class_name, c.window_text(), flush=True)
+    editor(0).click_input()
+    send_keys("先輩、今日も一緒に帰りませんか？")
+    wait(lambda: "先輩" in read(0), 20, "輸入日文")
     control("翻譯").click_input()
-    wait(lambda: read("中文譯文").strip(), 120, "翻譯文字")
-    print(read("中文譯文"), flush=True)
+    wait(lambda: read(1), 120, "翻譯文字")
+    print(read(1), flush=True)
     shot("3-text")
 
     image = Image.new("RGB", (1280, 720), "#334466")
@@ -90,9 +98,9 @@ try:
                            top + height * 76 // 100 + height * 18 * step // 1000))
         time.sleep(0.05)
     mouse.release(coords=(center + width * 45 // 100, top + height * 94 // 100))
-    wait(lambda: "放課後" in read("日文原文"), 180, "辨識截圖")
-    wait(lambda: read("中文譯文").strip(), 120, "翻譯截圖")
-    print(read("日文原文"), "=>", read("中文譯文"), flush=True)
+    wait(lambda: "放課後" in read(0), 180, "辨識截圖")
+    wait(lambda: read(1), 120, "翻譯截圖")
+    print(read(0), "=>", read(1), flush=True)
     shot("4-image")
 
     window.close()
@@ -101,6 +109,9 @@ try:
     left = subprocess.run(["tasklist"], capture_output=True, text=True, errors="replace").stdout
     assert "llama-server" not in left, "關閉後 llama-server 還在執行"
     print("OK 關閉後沒有殘留程式")
+except Exception:
+    shot("failed")
+    raise
 finally:
     if process.poll() is None:
         process.kill()

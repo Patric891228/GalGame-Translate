@@ -111,7 +111,7 @@ class Screenshot(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.setMinimumHeight(220)
+        self.setMinimumHeight(160)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setAccessibleName("截圖")
         self.setCursor(Qt.CursorShape.CrossCursor)
@@ -205,7 +205,8 @@ class Window(QMainWindow):
 
     def build(self) -> None:
         self.setWindowTitle("GalGame 翻譯器")
-        self.resize(1120, 760)
+        screen = self.screen().availableGeometry()  # 小螢幕或放大顯示時，避免按鈕落在畫面外
+        self.resize(min(1120, screen.width() - 40), min(760, screen.height() - 60))
         page = QWidget(objectName="page")
         self.setCentralWidget(page)
         root = QVBoxLayout(page)
