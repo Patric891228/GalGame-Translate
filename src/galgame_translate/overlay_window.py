@@ -34,6 +34,7 @@ class Overlay(QWidget):
         super().__init__(None)
         self.screen_api = screen_api
         self.text = ""
+        self.captured: int | None = None  # 無法避開擷取時的視窗代號，由擷取端塗掉
         self.setWindowTitle("GalGame 譯文")
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
@@ -67,8 +68,10 @@ class Overlay(QWidget):
         if not self.isVisible():
             self.show()
             # 測試與直播時可以用環境變數讓擷取程式看得到譯文
-            if not os.environ.get("GALGAME_TRANSLATE_CAPTURABLE"):
-                self.screen_api.hide_from_capture(int(self.winId()))
+            handle = int(self.winId())
+            hidden = (not os.environ.get("GALGAME_TRANSLATE_CAPTURABLE")
+                      and self.screen_api.hide_from_capture(handle))
+            self.captured = None if hidden else handle
 
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)

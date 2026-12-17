@@ -118,9 +118,10 @@ class Engine:
 class Live(threading.Thread):
     """持續擷取遊戲畫面並找出字幕，結果交給 report(圖片, 目前字幕, 新字幕)。"""
 
-    def __init__(self, window: int, report: Callable, failed: Callable):
+    def __init__(self, window: int, overlay: Overlay, report: Callable, failed: Callable):
         super().__init__(daemon=True)
         self.window = window
+        self.overlay = overlay
         self.report = report
         self.failed = failed
         self.area: QRectF | None = None  # 手動指定的範圍，以畫面比例表示
@@ -137,6 +138,7 @@ class Live(threading.Thread):
                 if rect is None or not screen_api.is_active(self.window):
                     continue  # 被其他視窗蓋住時擷取會拿到錯的畫面
                 pixels = screen_api.capture(rect)
+                self._erase_overlay(pixels, rect)
                 if not screen_api.is_active(self.window):
                     continue
                 if area != self.area:
@@ -156,6 +158,16 @@ class Live(threading.Thread):
         except Exception as error:
             if not self.stopped.is_set():
                 self.failed(error)
+
+
+    def _erase_overlay(self, pixels: np.ndarray, game: tuple[int, int, int, int]) -> None:
+        """譯文被擷取到時先塗掉，否則會和字幕混在一起。"""
+        handle = self.overlay.captured
+        area = screen_api.rect(handle) if handle and screen_api.is_visible(handle) else None
+        if area:
+            left, top = max(0, area[0] - game[0]), max(0, area[1] - game[1])
+            right, bottom = area[0] + area[2] - game[0], area[1] + area[3] - game[1]
+            pixels[top:max(0, bottom), left:max(0, right)] = 0
 
 
 def _shift(found: subtitle.Subtitle, offset: tuple[int, int]) -> subtitle.Subtitle:
@@ -544,7 +556,7 @@ class Window(QMainWindow):
         self.waiting = self.line = ""
         self.box = subtitle.GONE.box
         live = Live(
-            self.games.currentData(),
+            self.games.currentData(), self.overlay,
             lambda *frame: self._frame.emit(live, *frame),
             lambda error: self._failed.emit(live, error))
         live.area = self.preview.area

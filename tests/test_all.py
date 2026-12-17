@@ -291,6 +291,15 @@ class GuiTest(unittest.TestCase):
             window.close()
             self.assertIsNotNone(process.poll())
 
+    def test_captured_overlay_is_erased(self):
+        api = mock.Mock(is_visible=lambda _: True, rect=lambda _: (90, 190, 50, 30))
+        with mock.patch.object(gui, "screen_api", api):
+            pixels = np.full((200, 300, 3), 255, np.uint8)
+            live = gui.Live(1, mock.Mock(captured=5), None, None)
+            live._erase_overlay(pixels, (100, 100, 300, 200))
+        self.assertEqual(int((pixels == 0).sum()), 40 * 30 * 3)
+        self.assertEqual(pixels[90, 0, 0], 0)
+
     def test_overlay_position(self):
         from PySide6.QtCore import QRect, QSize
         from galgame_translate import overlay_window
@@ -331,7 +340,7 @@ class FakeGame:
         return np.full((720, 1280, 3), self.shade, np.uint8)
 
     def hide_from_capture(self, _):
-        pass
+        return True
 
 
 if __name__ == "__main__":
