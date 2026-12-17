@@ -141,9 +141,9 @@ def capture(area: tuple[int, int, int, int]) -> np.ndarray:
     return np.ascontiguousarray(pixels[:, :, :3])
 
 
-def hide_from_capture(handle: int) -> bool:
-    """讓譯文視窗不會被自己擷取到。Windows 10 2004 以前不支援，會回傳 False。"""
-    return bool(SetWindowDisplayAffinity(handle, WDA_EXCLUDEFROMCAPTURE))
+def set_capturable(handle: int, capturable: bool) -> bool:
+    """分享螢幕與錄影時看不看得到這個視窗。Windows 10 2004 以前無法隱藏，會回傳 False。"""
+    return bool(SetWindowDisplayAffinity(handle, 0 if capturable else WDA_EXCLUDEFROMCAPTURE))
 
 
 def is_visible(handle: int) -> bool:

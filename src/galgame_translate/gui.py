@@ -252,7 +252,7 @@ class Window(QMainWindow):
         self.live: Live | None = None
         self.line: Line | None = None
         self.choices: list[Line] = []
-        self.overlay = Overlay(screen_api)
+        self.overlay = Overlay(screen_api, settings.value("shared", True, type=bool))
         self.hardware = "正在偵測硬體"
         self.tier_models = {tier: recommend(0, tier).model.key for tier in TIERS}
         self.selected = str(settings.value("model", ""))
@@ -348,8 +348,16 @@ class Window(QMainWindow):
         self.menu.addSeparator()
         area = self.menu.addAction("恢復自動尋找字幕", self.clear_area)
         area.setEnabled(self.stage.area is not None)
+        shared = self.menu.addAction("分享螢幕時顯示譯文")
+        shared.setCheckable(True)
+        shared.setChecked(self.overlay.shared)
+        shared.triggered.connect(self.set_shared)
         unload = self.menu.addAction("釋放模型占用的記憶體", self.unload)
         unload.setEnabled(self.running is not None and not self.live and not self.loading)
+
+    def set_shared(self, shared: bool) -> None:
+        self.settings.setValue("shared", shared)
+        self.overlay.set_shared(shared)
 
     def refresh(self) -> None:
         model = MODELS[self.selected]

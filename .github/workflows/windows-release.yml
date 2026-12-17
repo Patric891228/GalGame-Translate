@@ -63,8 +63,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/測試"
           cp -r dist/galgame-translate "$RUNNER_TEMP/測試/"
           python packaging/e2e_windows.py "$RUNNER_TEMP/測試/galgame-translate" screens
-          # 再跑一次，這次讓截圖看得到譯文，方便人工檢查畫面
-          python packaging/e2e_windows.py "$RUNNER_TEMP/測試/galgame-translate" screens/shown --show
+          # 再跑一次，這次關閉「分享螢幕時顯示譯文」
+          python packaging/e2e_windows.py "$RUNNER_TEMP/測試/galgame-translate" screens/hidden --hide
       - uses: actions/upload-artifact@v7
         if: always()
         with:

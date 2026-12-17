@@ -99,10 +99,12 @@ class Live(threading.Thread):
                 rect = screen_api.rect(self.window)
                 if rect is None or not screen_api.is_active(self.window):
                     continue  # 被其他視窗蓋住時擷取會拿到錯的畫面
+                labels = self._overlays()
                 pixels = screen_api.capture(rect)
                 if not screen_api.is_active(self.window):
                     continue
-                self._erase_overlays(pixels, rect)
+                # 擷取前後都量一次，避免譯文剛好在移動
+                _erase(pixels, rect, labels + self._overlays())
                 if area != self.area:
                     area, watcher = self.area, subtitle.Watcher(recognize)
                 part, offset = pixels, (0, 0)
@@ -119,14 +121,20 @@ class Live(threading.Thread):
             if not self.stopped.is_set():
                 self.failed(error)
 
-    def _erase_overlays(self, pixels: np.ndarray, game: tuple[int, int, int, int]) -> None:
-        """譯文被擷取到時先塗掉，否則會和遊戲文字混在一起。"""
-        for handle in self.captured():
-            area = screen_api.rect(handle) if screen_api.is_visible(handle) else None
-            if area:
-                left, top = max(0, area[0] - game[0]), max(0, area[1] - game[1])
-                right, bottom = area[0] + area[2] - game[0], area[1] + area[3] - game[1]
-                pixels[top:max(0, bottom), left:max(0, right)] = 0
+    def _overlays(self) -> list[tuple[int, int, int, int]]:
+        """會被擷取到的譯文視窗位置（左上寬高）。"""
+        areas = (screen_api.rect(handle) for handle in self.captured()
+                 if screen_api.is_visible(handle))
+        return [area for area in areas if area]
+
+
+def _erase(pixels: np.ndarray, game: tuple[int, int, int, int],
+           areas: list[tuple[int, int, int, int]]) -> None:
+    """塗掉譯文，否則會和遊戲文字混在一起。"""
+    for x, y, width, height in areas:
+        left, top = max(0, x - game[0]), max(0, y - game[1])
+        right, bottom = max(0, x + width - game[0]), max(0, y + height - game[1])
+        pixels[top:bottom, left:right] = 0
 
 
 def _shift(scene: subtitle.Scene, offset: tuple[int, int]) -> subtitle.Scene:

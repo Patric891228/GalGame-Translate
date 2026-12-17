@@ -317,6 +317,11 @@ class GuiTest(unittest.TestCase):
             game.change(scene("また明日。"))
             wait(lambda: overlay.subtitle.text == "譯:また明日。")
             wait(lambda: not any(label.isVisible() for label in overlay.choices))
+            self.assertTrue(game.capturable)
+            self.assertEqual(len(overlay.captured()), 1 + len(overlay.choices))
+            window.set_shared(False)
+            self.assertFalse(game.capturable)
+            self.assertIsNone(overlay.subtitle.captured)
             game.active = False
             wait(lambda: not overlay.subtitle.isVisible())
             game.active = True
@@ -344,11 +349,8 @@ class GuiTest(unittest.TestCase):
             self.assertIsNotNone(process.poll())
 
     def test_captured_overlay_is_erased(self):
-        api = mock.Mock(is_visible=lambda _: True, rect=lambda _: (90, 190, 50, 30))
-        with mock.patch.object(session, "screen_api", api):
-            pixels = np.full((200, 300, 3), 255, np.uint8)
-            live = session.Live(1, lambda: [5], None, None)
-            live._erase_overlays(pixels, (100, 100, 300, 200))
+        pixels = np.full((200, 300, 3), 255, np.uint8)
+        session._erase(pixels, (100, 100, 300, 200), [(90, 190, 50, 30), (0, 0, 20, 20)])
         self.assertEqual(int((pixels == 0).sum()), 40 * 30 * 3)
         self.assertEqual(pixels[90, 0, 0], 0)
 
@@ -363,7 +365,7 @@ class GuiTest(unittest.TestCase):
             QRect(2120, 200, 1000, 600))
         game = QRect(0, 0, 1280, 720)
         above = overlay_window.place(game, QRect(100, 500, 600, 60), QSize(400, 80))
-        self.assertEqual((above.x(), above.y()), (100, 412))
+        self.assertEqual((above.x(), above.y()), (100, 410))
         below = overlay_window.place(game, QRect(100, 10, 600, 60), QSize(400, 80))
         self.assertEqual((below.x(), below.y()), (100, 79))
         boxes = [QRect(500, 100, 200, 30), QRect(520, 180, 160, 30)]
@@ -406,7 +408,11 @@ class FakeGame:
     def capture(self, _):
         return np.full((720, 1280, 3), self.shade, np.uint8)
 
-    def hide_from_capture(self, _):
+    def is_visible(self, _):
+        return True
+
+    def set_capturable(self, _, capturable):
+        self.capturable = capturable
         return True
 
 

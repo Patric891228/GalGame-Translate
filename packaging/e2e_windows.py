@@ -15,9 +15,11 @@ output.mkdir(parents=True, exist_ok=True)
 game_process = subprocess.Popen([sys.executable, str(Path(__file__).with_name("fake_game.py"))])
 game = Desktop(backend="uia").window(title="テストゲーム")
 game.wait("visible", 60)
-process = subprocess.Popen(
-    [str(folder / "GalGame翻譯器.exe")], cwd=folder,
-    env={**os.environ, "GALGAME_TRANSLATE_CAPTURABLE": "1" if "--show" in sys.argv else ""})
+shared = "--hide" not in sys.argv
+settings = Path(os.environ["APPDATA"]) / "GalGameTranslate" / "gui.ini"
+settings.parent.mkdir(parents=True, exist_ok=True)
+settings.write_text(f"[General]\nshared={str(shared).lower()}\n")
+process = subprocess.Popen([str(folder / "GalGame翻譯器.exe")], cwd=folder)
 window = Desktop(backend="uia").window(title="GalGame 翻譯器", control_type="Window")
 
 
@@ -79,6 +81,9 @@ try:
         time.sleep(2)
         print(read("source"), "=>", read("translation"), overlays(), flush=True)
         assert overlays(), "沒有顯示譯文視窗"
+        area = overlays()[0]  # 譯文底色很暗，遊戲這一帶是藍色
+        pixel = ImageGrab.grab().getpixel((area.left + 6, area.top + area.height() // 2))
+        assert (pixel[2] < 100) == shared, f"分享螢幕時的譯文顯示不符合設定：{pixel}"
         shot(name)
 
     game.set_focus()

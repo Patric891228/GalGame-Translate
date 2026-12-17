@@ -1,6 +1,5 @@
 """譯文視窗：透明、置頂、滑鼠可穿透，顯示在遊戲文字旁邊。"""
 
-import os
 import re
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt
@@ -59,7 +58,7 @@ class Label(QWidget):
         self.screen_api = screen_api
         self.name = self.text = ""
         self.size_px = 20
-        self.captured: int | None = None  # 無法避開擷取時的視窗代號，由擷取端塗掉
+        self.captured: int | None = None  # 會被擷取到時的視窗代號，由擷取端塗掉
         self.setWindowTitle("GalGame 譯文")
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
@@ -90,16 +89,17 @@ class Label(QWidget):
     def _name_height(self) -> int:
         return round(self._name_size() * 1.45)
 
-    def show_at(self, area: QRect) -> None:
+    def set_shared(self, shared: bool) -> None:
+        handle = int(self.winId())
+        hidden = self.screen_api.set_capturable(handle, shared) and not shared
+        self.captured = None if hidden else handle
+
+    def show_at(self, area: QRect, shared: bool) -> None:
         if self.geometry() != area:
             self.setGeometry(area)
         if not self.isVisible():
             self.show()
-            handle = int(self.winId())
-            # 測試與直播時可以用環境變數讓擷取程式看得到譯文
-            hidden = (not os.environ.get("GALGAME_TRANSLATE_CAPTURABLE")
-                      and self.screen_api.hide_from_capture(handle))
-            self.captured = None if hidden else handle
+            self.set_shared(shared)
 
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
@@ -123,13 +123,20 @@ class Label(QWidget):
 class Overlay:
     """管理字幕與選項的所有譯文視窗。"""
 
-    def __init__(self, screen_api):
+    def __init__(self, screen_api, shared: bool = True):
         self.screen_api = screen_api
+        self.shared = shared  # 分享螢幕與錄影時看得到譯文
         self.subtitle = Label(screen_api)
         self.choices: list[Label] = []
 
     def captured(self) -> list[int]:
         return [label.captured for label in (self.subtitle, *self.choices) if label.captured]
+
+    def set_shared(self, shared: bool) -> None:
+        self.shared = shared
+        for label in (self.subtitle, *self.choices):
+            if label.isVisible():
+                label.set_shared(shared)
 
     def show(self, game: Box, line: tuple[str, Box] | None, choices: list[tuple[str, Box]]) -> None:
         """game 是左上寬高，其餘是相對於遊戲畫面的左上右下，都是實際像素。"""
@@ -146,7 +153,7 @@ class Overlay:
             box = local(line[1])
             width = min(max(box.width(), window.width() * 6 // 10), window.width())
             size = self.subtitle.measure(line[0], size_px, width)
-            self.subtitle.show_at(QRect(place(window, box, size), size))
+            self.subtitle.show_at(QRect(place(window, box, size), size), self.shared)
         else:
             self.subtitle.hide()
 
@@ -162,7 +169,7 @@ class Overlay:
             left = choice_column(window, boxes, max(size.width() for size in sizes))
             for label, box, size in zip(self.choices, boxes, sizes):
                 top = box.center().y() - size.height() // 2
-                label.show_at(QRect(QPoint(left, top), size))
+                label.show_at(QRect(QPoint(left, top), size), self.shared)
 
     def hide(self) -> None:
         for label in (self.subtitle, *self.choices):
