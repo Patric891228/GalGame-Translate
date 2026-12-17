@@ -2,7 +2,7 @@ name: Windows 打包
 
 on:
   push:
-    branches: ["feature/gui"]
+    branches: ["feature/live"]
     tags: ["v*"]
 
 permissions:
@@ -56,6 +56,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/測試"
           cp -r dist/galgame-translate "$RUNNER_TEMP/測試/"
           python packaging/e2e_windows.py "$RUNNER_TEMP/測試/galgame-translate" screens
+          # 再跑一次，這次讓截圖看得到譯文，方便人工檢查畫面
+          python packaging/e2e_windows.py "$RUNNER_TEMP/測試/galgame-translate" screens/shown --show
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -76,4 +78,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" galgame-translate-windows-x64.zip --prerelease \
-            --title "$GITHUB_REF_NAME 圖形介面（Windows 測試版）" --notes-file packaging/release-notes.md
+            --title "$GITHUB_REF_NAME 即時翻譯（Windows 測試版）" --notes-file packaging/release-notes.md

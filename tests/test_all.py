@@ -11,7 +11,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from galgame_translate import bench_ocr, bench_translate, download, hardware
+import numpy as np
+
+from galgame_translate import bench_ocr, bench_translate, download, hardware, subtitle
 from galgame_translate.models import MODELS, recommend
 
 ROOT = Path(__file__).parent.parent
@@ -163,6 +165,57 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+def ocr_line(text, left, top, size):
+    """模擬 MeikiOCR 的一行結果。"""
+    chars = [{"char": c, "bbox": [left + i * size, top, left + (i + 1) * size, top + size]}
+             for i, c in enumerate(text)]
+    return {"text": text, "chars": chars, "is_vertical": False}
+
+
+class SubtitleTest(unittest.TestCase):
+    def find(self, *lines):
+        return subtitle.find(subtitle.to_lines([ocr_line(*line) for line in lines]))
+
+    def test_picks_dialogue_and_speaker(self):
+        found = self.find(
+            ("クイックセーブ", 1700, 1040, 18), ("Auto", 1700, 900, 30),
+            ("美咲", 300, 770, 36), ("今日は、一緒に帰ろうって", 300, 850, 44),
+            ("言ったよね？」", 300, 910, 44))
+        self.assertEqual(found.text, "美咲「今日は、一緒に帰ろうって言ったよね？」")
+        self.assertEqual(found.box, (300, 770, 828, 954))
+
+    def test_short_line_beats_name_and_menu(self):
+        found = self.find(("アトリ", 200, 490, 26), ("「ハイ！」", 250, 550, 20),
+                          ("設定", 1200, 690, 20))
+        self.assertEqual(found.text, "アトリ「ハイ！」")
+
+    def test_ignores_screens_without_japanese(self):
+        self.assertIsNone(self.find(("NEW GAME", 300, 300, 40), ("設定", 300, 400, 40)))
+
+    def test_watcher_reports_each_finished_line_once(self):
+        """畫面左上角的像素值代表目前顯示的字幕。"""
+        lines = {0: "", 50: "おは", 100: "おはよう、美咲。", 200: "また明日、学校でね。"}
+        calls = []
+
+        def recognize(image):
+            calls.append(1)
+            text = lines[int(image[0, 0, 0])]
+            return subtitle.Subtitle(text, (0, 0, 80, 20)) if text else None
+
+        watcher = subtitle.Watcher(recognize)
+        seen = []
+        for value in [0, 0, 0, 50, 100, 100, 100, 100, 200, 200, 200] + [0] * 6:
+            new = watcher.feed(np.full((40, 80, 3), value, np.uint8))
+            if new is not None:
+                seen.append(new.text)
+        self.assertEqual(seen, ["おはよう、美咲。", "また明日、学校でね。", ""])
+        self.assertLess(len(calls), 8)
+
+    def test_similar_text_is_not_translated_again(self):
+        self.assertTrue(subtitle._similar("今日は一緒に帰ろうって言ったよね？", "今日は一緒に帰ろうって言ったよね"))
+        self.assertFalse(subtitle._similar("はい。", "はい"))
+
+
 try:
     from galgame_translate import gui
 except ImportError:
@@ -171,9 +224,8 @@ except ImportError:
 
 @unittest.skipUnless(gui, "沒有安裝 PySide6")
 class GuiTest(unittest.TestCase):
-    def test_start_translate_and_stop(self):
-        from PySide6.QtCore import QPoint, QSettings, Qt
-        from PySide6.QtGui import QImage
+    def test_live_translation(self):
+        from PySide6.QtCore import QRectF, QSettings
         from PySide6.QtTest import QTest
 
         app = gui.QApplication.instance() or gui.QApplication([])
@@ -183,9 +235,11 @@ class GuiTest(unittest.TestCase):
         settings.setValue("folder", str(folder))
         settings.setValue("model", "7b-q4")
         real = bench_translate.Server
+        game = FakeGame()
 
-        def server(_command, model, layers):
-            return real(FAKE, model, layers)
+        def recognize(image):
+            game.shapes.append(image.shape)
+            return subtitle.Subtitle(game.text, (100, 500, 700, 560)) if game.text else None
 
         def wait(condition):
             deadline = time.monotonic() + 20
@@ -193,48 +247,84 @@ class GuiTest(unittest.TestCase):
                 QTest.qWait(20)
             self.assertTrue(condition(), window.status.text())
 
-        with (mock.patch.object(bench_translate, "Server", server),
+        with (mock.patch.object(bench_translate, "Server", lambda _, *rest: real(FAKE, *rest)),
               mock.patch.object(download, "has_model", lambda *_: True),
               mock.patch.object(download, "find_server", lambda _: Path("x")),
-              mock.patch.dict(bench_ocr.ENGINES, meiki=lambda: lambda image: f"字{image.shape}")):
+              mock.patch.object(gui, "screen_api", game),
+              mock.patch.object(gui, "load_recognizer", lambda: recognize)):
             window = gui.Window(settings)
             window.show()
-            self.assertEqual(window.action.text(), "啟動")
-            self.assertFalse(window.translate_button.isEnabled())
-            window.action.click()
-            wait(lambda: window.running == "7b-q4")
-            self.assertEqual(window.action.text(), "停止")
+            self.assertEqual(window.games.currentText(), "遊戲")
+            window.live_button.click()  # 模型還沒啟動，會先啟動再開始
+            wait(lambda: window.live)
+            self.assertEqual(window.live_button.text(), "停止即時翻譯")
+            wait(lambda: window.overlay.text == "譯:おはよう、美咲。")
+            self.assertTrue(window.overlay.isVisible())
+
+            game.text = "また明日。"
+            game.shade = 90
+            wait(lambda: window.overlay.text == "譯:また明日。")
+            game.active = False
+            wait(lambda: not window.overlay.isVisible())
+            game.active = True
+            wait(lambda: window.overlay.isVisible())
+
+            window.preview.selected.emit(QRectF(0.5, 0.5, 0.5, 0.25))
+            wait(lambda: (181, 640, 3) in game.shapes)
+
+            game.open = False
+            wait(lambda: window.live is None)
+            self.assertFalse(window.overlay.isVisible())
+            self.assertIn("關閉", window.status.text())
+
             window.source.setPlainText("おはよう")
             window.translate_button.click()
-            wait(lambda: "完成" in window.status.text())
-            self.assertEqual(window.result.toPlainText(), "譯:おはよう")
-
-            image = QImage(1280, 720, QImage.Format.Format_RGB32)
-            window.load_image(image)
-            target = window.shot._target()
-            button = Qt.MouseButton.LeftButton
-            QTest.mousePress(window.shot, button, pos=target.center())
-            QTest.mouseMove(window.shot, target.center() + QPoint(40, 20))
-            QTest.mouseRelease(window.shot, button, pos=target.bottomRight())
-            wait(lambda: window.result.toPlainText().startswith("譯:字"))
-
-            process = window.engine.server.process
-            window.action.click()
-            wait(lambda: process.poll() is not None)
-            window.action.click()
-            wait(lambda: window.running)
+            wait(lambda: window.result.toPlainText() == "譯:おはよう")
             process = window.engine.server.process
             window.close()
             self.assertIsNotNone(process.poll())
 
-    def test_to_bgr(self):
-        from PySide6.QtGui import QColor, QImage
+    def test_overlay_position(self):
+        from PySide6.QtCore import QRect, QSize
+        from galgame_translate import overlay_window
 
-        image = QImage(3, 2, QImage.Format.Format_RGB32)
-        image.fill(QColor(10, 20, 30))
-        pixels = gui.to_bgr(image)
-        self.assertEqual(pixels.shape, (2, 3, 3))
-        self.assertEqual(pixels[1, 2].tolist(), [30, 20, 10])
+        # 第二個螢幕放大 150%
+        screens = [(QRect(0, 0, 1920, 1080), 1.0), (QRect(1920, 0, 1707, 960), 1.5)]
+        self.assertEqual(
+            overlay_window.to_logical(QRect(2220, 300, 1500, 900), screens),
+            QRect(2120, 200, 1000, 600))
+        game = QRect(0, 0, 1280, 720)
+        above = overlay_window.place(game, QRect(100, 500, 600, 60), QSize(400, 80))
+        self.assertEqual((above.x(), above.y()), (100, 412))
+        below = overlay_window.place(game, QRect(100, 10, 600, 60), QSize(400, 80))
+        self.assertEqual((below.x(), below.y()), (100, 77))
+
+
+class FakeGame:
+    """代替 Windows 擷取介面的假遊戲。"""
+
+    def __init__(self):
+        self.text, self.shade = "おはよう、美咲。", 10
+        self.open = self.active = True
+        self.shapes = []
+
+    def windows(self):
+        return [mock.Mock(id=7, title="遊戲")]
+
+    def exists(self, _):
+        return self.open
+
+    def is_active(self, _):
+        return self.active
+
+    def rect(self, _):
+        return 0, 0, 1280, 720
+
+    def capture(self, _):
+        return np.full((720, 1280, 3), self.shade, np.uint8)
+
+    def hide_from_capture(self, _):
+        pass
 
 
 if __name__ == "__main__":

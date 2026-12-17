@@ -1,4 +1,4 @@
-"""簡單圖形介面：選模型、下載、翻譯文字與截圖。"""
+"""圖形介面：選模型、下載，並即時翻譯遊戲視窗。"""
 
 import sys
 import threading
@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QObject, QPoint, QRect, QSettings, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
@@ -16,8 +16,17 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from . import bench_ocr, bench_translate, download, hardware
+from . import bench_translate, download, hardware, subtitle
+from .live import Translator
 from .models import MODELS, TIERS, recommend
+from .overlay_window import Overlay
+
+if sys.platform == "win32":
+    from . import win32 as screen_api
+else:
+    screen_api = None  # 即時翻譯目前只支援 Windows
+
+INTERVAL = 0.25  # 擷取間隔秒數
 
 STYLE = """
 * { font-family: "Microsoft JhengHei UI", "Noto Sans CJK TC", sans-serif; font-size: 15px; }
@@ -49,21 +58,25 @@ def app_folder() -> Path:
     return Path(sys.executable).parent if getattr(sys, "frozen", False) else Path.cwd()
 
 
-def to_bgr(image: QImage) -> np.ndarray:
-    image = image.convertToFormat(QImage.Format.Format_BGR888)
-    data = np.frombuffer(image.constBits(), np.uint8)
-    rows = data.reshape(image.height(), image.bytesPerLine())
-    return rows[:, : image.width() * 3].reshape(image.height(), image.width(), 3).copy()
+def to_image(pixels: np.ndarray) -> QImage:
+    height, width = pixels.shape[:2]
+    return QImage(pixels.data, width, height, width * 3, QImage.Format.Format_BGR888).copy()
+
+
+def load_recognizer() -> Callable[[np.ndarray], subtitle.Subtitle | None]:
+    from meikiocr import MeikiOCR
+
+    return subtitle.recognizer(MeikiOCR())
 
 
 class Engine:
-    """OCR 與翻譯引擎。除了 close，其餘方法都只在同一條背景執行緒呼叫。"""
+    """翻譯引擎。除了 close，其餘方法都只在同一條背景執行緒呼叫。"""
 
     def __init__(self):
         self.server: bench_translate.Server | None = None
         self.model: Path | None = None
         self.closing = False
-        self._ocr: Callable | None = None
+        self._translator: Translator | None = None
 
     def start(self, command: Path, model: Path) -> float:
         self.stop()
@@ -72,6 +85,7 @@ class Engine:
         # auto：由 llama.cpp 依可用的顯示卡記憶體決定放多少層到 GPU
         self.server = bench_translate.Server([str(command)], model, "auto")
         self.model = model
+        self._translator = Translator(self._request)
         try:
             if self.closing:
                 raise download.Cancelled
@@ -86,17 +100,14 @@ class Engine:
         if server:
             server.__exit__()
 
-    def recognize(self, image: np.ndarray) -> str:
-        if self._ocr is None:
-            self._ocr = bench_ocr.ENGINES["meiki"]()
-        return self._ocr(image).strip()
-
     def translate(self, text: str) -> tuple[str, float]:
         if self.server is None:
             raise RuntimeError("請先啟動翻譯模型")
         begin = time.perf_counter()
-        result = self.server.chat(bench_translate.build_request(self.model, text, [], {}))
-        return result, time.perf_counter() - begin
+        return self._translator(text), time.perf_counter() - begin
+
+    def _request(self, text: str, history: list[tuple[str, str]]) -> str:
+        return self.server.chat(bench_translate.build_request(self.model, text, history, {}))
 
     def close(self) -> None:
         self.closing = True
@@ -104,58 +115,105 @@ class Engine:
             self.server.process.kill()  # 讓等待中的背景工作立刻結束
 
 
-class Screenshot(QWidget):
-    """顯示截圖，拖曳框選字幕區。"""
+class Live(threading.Thread):
+    """持續擷取遊戲畫面並找出字幕，結果交給 report(圖片, 目前字幕, 新字幕)。"""
 
-    selected = Signal(QImage)
+    def __init__(self, window: int, report: Callable, failed: Callable):
+        super().__init__(daemon=True)
+        self.window = window
+        self.report = report
+        self.failed = failed
+        self.area: QRectF | None = None  # 手動指定的範圍，以畫面比例表示
+        self.stopped = threading.Event()
+
+    def run(self) -> None:
+        try:
+            recognize = load_recognizer()
+            area, offset, watcher = None, (0, 0), subtitle.Watcher(recognize)
+            while not self.stopped.wait(INTERVAL):
+                if not screen_api.exists(self.window):
+                    raise RuntimeError("遊戲視窗已經關閉")
+                rect = screen_api.rect(self.window)
+                if rect is None or not screen_api.is_active(self.window):
+                    continue  # 被其他視窗蓋住時擷取會拿到錯的畫面
+                pixels = screen_api.capture(rect)
+                if not screen_api.is_active(self.window):
+                    continue
+                if area != self.area:
+                    area, watcher = self.area, subtitle.Watcher(recognize)
+                part = pixels
+                if area is not None:
+                    height, width = pixels.shape[:2]
+                    offset = int(area.x() * width), int(area.y() * height)
+                    part = np.ascontiguousarray(
+                        pixels[offset[1]:int(area.bottom() * height) + 1,
+                               offset[0]:int(area.right() * width) + 1])
+                else:
+                    offset = 0, 0
+                new = watcher.feed(part)
+                if not self.stopped.is_set():
+                    self.report(to_image(pixels), _shift(watcher.current, offset), new)
+        except Exception as error:
+            if not self.stopped.is_set():
+                self.failed(error)
+
+
+def _shift(found: subtitle.Subtitle, offset: tuple[int, int]) -> subtitle.Subtitle:
+    x, y = offset
+    left, top, right, bottom = found.box
+    return subtitle.Subtitle(found.text, (left + x, top + y, right + x, bottom + y))
+
+
+class Preview(QWidget):
+    """顯示擷取到的遊戲畫面與字幕位置，也可以拖曳指定範圍。"""
+
+    selected = Signal(object)  # QRectF（畫面比例），None 代表恢復自動偵測
 
     def __init__(self):
         super().__init__()
         self.setMinimumHeight(160)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.setAccessibleName("截圖")
-        self.setCursor(Qt.CursorShape.CrossCursor)
+        self.setAccessibleName("遊戲畫面")
         self.image = QImage()
-        self.area = QRect()  # 以圖片像素表示
+        self.found = QRectF()  # 自動找到的字幕，以畫面比例表示
+        self.area: QRectF | None = None
         self._origin: QPoint | None = None
 
-    def set_image(self, image: QImage) -> None:
-        if image.size() != self.image.size():
-            self.area = QRect()  # 同一個遊戲的截圖大小相同，沿用上次的框選
+    def show_frame(self, image: QImage, box: tuple[int, int, int, int]) -> None:
+        left, top, right, bottom = box
         self.image = image
+        self.found = QRectF(left / image.width(), top / image.height(),
+                            (right - left) / image.width(), (bottom - top) / image.height())
         self.update()
-        if not self.area.isEmpty():
-            self.selected.emit(image.copy(self.area))
 
     def _target(self) -> QRect:
         size = self.image.size().scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio)
         return QRect(QPoint((self.width() - size.width()) // 2,
                             (self.height() - size.height()) // 2), size)
 
-    def _to_image(self, point: QPoint) -> QPoint:
-        target = self._target()
-        x = (point.x() - target.x()) * self.image.width() // max(1, target.width())
-        y = (point.y() - target.y()) * self.image.height() // max(1, target.height())
-        return QPoint(min(max(x, 0), self.image.width() - 1),
-                      min(max(y, 0), self.image.height() - 1))
-
     def mousePressEvent(self, event) -> None:
         if not self.image.isNull() and event.button() == Qt.MouseButton.LeftButton:
-            self._origin = self._to_image(event.position().toPoint())
+            self._origin = event.position().toPoint()
 
     def mouseMoveEvent(self, event) -> None:
-        if self._origin is not None:
-            self.area = QRect(self._origin, self._to_image(event.position().toPoint())).normalized()
-            self.update()
+        if self._origin is None:
+            return
+        target = self._target()
+        drawn = QRect(self._origin, event.position().toPoint()).normalized() & target
+        self.area = None
+        if drawn.width() >= 12 and drawn.height() >= 12:
+            self.area = QRectF((drawn.x() - target.x()) / target.width(),
+                               (drawn.y() - target.y()) / target.height(),
+                               drawn.width() / target.width(), drawn.height() / target.height())
+        self.update()
 
     def mouseReleaseEvent(self, event) -> None:
         if self._origin is None:
             return
+        if event.position().toPoint() == self._origin:
+            self.area = None
         self._origin = None
-        if self.area.width() < 12 or self.area.height() < 12:
-            self.area = QRect()
-        else:
-            self.selected.emit(self.image.copy(self.area))
+        self.selected.emit(self.area)
         self.update()
 
     def paintEvent(self, _event) -> None:
@@ -164,23 +222,25 @@ class Screenshot(QWidget):
         if self.image.isNull():
             painter.setPen(QColor("#A3A9BF"))
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter,
-                             "開啟或貼上遊戲截圖，再拖曳框選字幕")
+                             "開始後會在這裡顯示遊戲畫面，並自動框出字幕")
             return
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         target = self._target()
         painter.drawImage(target, self.image)
-        if not self.area.isEmpty():
-            scale = target.width() / self.image.width()
-            box = QRect(target.topLeft() + QPoint(round(self.area.x() * scale),
-                                                  round(self.area.y() * scale)),
-                        QSize(round(self.area.width() * scale), round(self.area.height() * scale)))
-            painter.setPen(QPen(QColor("#F4A3BE"), 3))
-            painter.drawRect(box)
+        for area, color in ((self.found, "#6FD6A8"), (self.area, "#F4A3BE")):
+            if area is not None and not area.isEmpty():
+                painter.setPen(QPen(QColor(color), 3))
+                painter.drawRect(QRectF(
+                    target.x() + area.x() * target.width(),
+                    target.y() + area.y() * target.height(),
+                    area.width() * target.width(), area.height() * target.height()))
 
 
 class Window(QMainWindow):
     _done = Signal(object, object)
     _progress = Signal(str, float)
+    _frame = Signal(object, object, object, object)
+    _failed = Signal(object, object)
 
     def __init__(self, settings: QSettings):
         super().__init__()
@@ -193,12 +253,24 @@ class Window(QMainWindow):
         self.loading = False
         self.busy = False
         self.running: str | None = None  # 已啟動的模型代號
+        self.live: Live | None = None
+        self.want_live = False  # 模型準備好後要接著開始即時翻譯
+        self.waiting = ""  # 還沒送去翻譯的最新字幕
+        self.box = subtitle.GONE.box
+        self.line = ""  # 譯文視窗目前顯示的內容
+        self.overlay = Overlay(screen_api)
         saved = settings.value("folder", "")
         self.folder = Path(saved) if saved and Path(saved).is_dir() else app_folder()
         self._done.connect(lambda callback, value: callback(value))
         self._progress.connect(self.show_progress)
+        self._frame.connect(self.on_frame)
+        self._failed.connect(self.on_live_failed)
         self.build()
         self.refresh()
+        self.list_windows()
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.follow)
+        self.timer.start(100)
         self.submit(self.network, hardware.detect, self.show_hardware)
 
     # 版面
@@ -240,24 +312,26 @@ class Window(QMainWindow):
         box.addWidget(self.bar)
         root.addWidget(card)
 
-        self.shot = Screenshot()
-        self.shot.selected.connect(self.read_image)
-        root.addWidget(self.shot, 3)
         row = QHBoxLayout()
-        self.open_button = QPushButton("開啟截圖…")
-        self.open_button.clicked.connect(self.open_image)
-        self.paste_button = QPushButton("貼上截圖")
-        self.paste_button.clicked.connect(self.paste_image)
-        row.addWidget(self.open_button)
-        row.addWidget(self.paste_button)
-        row.addWidget(QLabel("在遊戲中按 Win + Shift + S 截圖，再回來貼上", objectName="muted"))
-        row.addStretch()
+        self.games = QComboBox(accessibleName="遊戲視窗")
+        self.games.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.live_button = QPushButton(objectName="primary")
+        self.live_button.clicked.connect(self.toggle_live)
+        row.addWidget(QLabel("遊戲視窗"))
+        row.addWidget(self.games, 1)
+        row.addWidget(self.live_button)
         root.addLayout(row)
+
+        self.preview = Preview()
+        self.preview.selected.connect(self.choose_area)
+        root.addWidget(self.preview, 3)
+        root.addWidget(QLabel("綠框是自動找到的字幕。找錯時，在畫面上拖曳指定範圍；點一下恢復自動。",
+                              objectName="muted"))
 
         grid = QGridLayout()
         grid.setHorizontalSpacing(16)
         self.source = QPlainTextEdit(objectName="source", accessibleName="日文原文")
-        self.source.setPlaceholderText("也可以直接輸入或貼上日文")
+        self.source.setPlaceholderText("遊戲字幕會自動出現在這裡，也可以直接輸入日文")
         self.source.textChanged.connect(self.refresh)
         self.result = QPlainTextEdit(objectName="result", accessibleName="中文譯文", readOnly=True)
         grid.addWidget(QLabel("日文原文"), 0, 0)
@@ -268,7 +342,6 @@ class Window(QMainWindow):
 
         row = QHBoxLayout()
         self.status = QLabel(objectName="muted", wordWrap=True)
-        self.status.setAccessibleName("狀態")
         self.translate_button = QPushButton("翻譯", objectName="primary")
         self.translate_button.setToolTip("Ctrl + Enter")
         self.translate_button.clicked.connect(self.translate)
@@ -301,6 +374,11 @@ class Window(QMainWindow):
         self.translate_button.setEnabled(
             bool(self.running and self.source.toPlainText().strip())
             and not self.busy and not self.loading)
+        active = self.live is not None
+        self.live_button.setText("停止即時翻譯" if active or self.want_live else "開始即時翻譯")
+        self.live_button.setEnabled(
+            active or self.want_live or (screen_api is not None and self.games.count() > 0))
+        self.games.setEnabled(not active and not self.want_live)
 
     recommended: dict[str, str] = {}
 
@@ -360,6 +438,7 @@ class Window(QMainWindow):
         if self.downloading:
             self.cancel.set()
         elif self.running == model.key:
+            self.stop_live()
             self.running = None
             self.status.setText("模型已停止")
             self.submit(self.work, self.engine.stop, lambda _: self.refresh())
@@ -389,6 +468,8 @@ class Window(QMainWindow):
         def finish(error: Exception | None) -> None:
             self.downloading = False
             self.bar.hide()
+            if error:
+                self.want_live = False
             self.refresh()
             if isinstance(error, download.Cancelled):
                 self.status.setText("已取消，下次會從中斷處繼續")
@@ -415,10 +496,12 @@ class Window(QMainWindow):
         def finish(seconds: float) -> None:
             self.loading, self.running = False, model.key
             self.status.setText(f"模型已就緒（暖機 {seconds:.1f} 秒）")
+            if self.want_live:
+                self.start_live()
             self.refresh()
 
         def failed(error: Exception) -> None:
-            self.loading = False
+            self.loading = self.want_live = False
             self.refresh()
             self.show_error(error)
 
@@ -428,50 +511,97 @@ class Window(QMainWindow):
 
     # 翻譯
 
-    def open_image(self) -> None:
-        name, _ = QFileDialog.getOpenFileName(
-            self, "開啟截圖", "", "圖片 (*.png *.jpg *.jpeg *.bmp *.webp)")
-        if name:
-            self.load_image(QImage(name))
-
-    def paste_image(self) -> None:
-        self.load_image(QApplication.clipboard().image())
-
-    def load_image(self, image: QImage) -> None:
-        if image.isNull():
-            self.status.setText("沒有讀到圖片，請先截圖或選擇其他檔案")
+    def list_windows(self) -> None:
+        """最近使用的視窗排最前面，所以從遊戲切過來時會自動選到遊戲。"""
+        if screen_api is None or self.live or self.want_live:
             return
-        self.status.setText("在截圖上拖曳，框選字幕的範圍")
-        self.shot.set_image(image)
-
-    def read_image(self, image: QImage) -> None:
-        if self.busy:
-            return
-        self.busy = True
-        self.status.setText("正在辨識文字，第一次使用會先下載約 46 MB 的辨識模型…")
+        self.games.clear()
+        for window in screen_api.windows():
+            self.games.addItem(window.title, window.id)
         self.refresh()
 
-        def finish(text: str) -> None:
-            self.busy = False
-            self.source.setPlainText(text)
-            self.result.clear()
-            self.refresh()
-            if not text:
-                self.status.setText("框選的範圍裡沒有讀到文字")
-            elif self.running:
-                self.translate()
-            else:
-                self.status.setText("已讀出日文，啟動模型後就能翻譯")
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
+            self.list_windows()
 
-        pixels = to_bgr(image)
-        self.submit(self.work, lambda: self.engine.recognize(pixels), finish, self.stop_busy)
+    def toggle_live(self) -> None:
+        if self.live:
+            self.stop_live()
+            self.status.setText("已停止即時翻譯")
+        elif self.want_live:
+            self.want_live = False  # 模型仍會準備好，只是不接著開始
+        elif self.running == self.models.currentData():
+            self.start_live()
+        else:
+            self.want_live = True
+            if not self.downloading and not self.loading:
+                self.on_action()
+        self.refresh()
+
+    def start_live(self) -> None:
+        self.want_live = False
+        self.waiting = self.line = ""
+        self.box = subtitle.GONE.box
+        live = Live(
+            self.games.currentData(),
+            lambda *frame: self._frame.emit(live, *frame),
+            lambda error: self._failed.emit(live, error))
+        live.area = self.preview.area
+        self.live = live
+        self.status.setText("請切回遊戲，會自動找出字幕並翻譯。第一次會先下載約 46 MB 的辨識模型")
+        live.start()
+        self.refresh()
+
+    def stop_live(self) -> None:
+        self.want_live = False
+        if self.live:
+            self.live.stopped.set()
+            self.live = None
+        self.waiting = self.line = ""
+        self.overlay.hide()
+        self.refresh()
+
+    def on_live_failed(self, live: Live, error: Exception) -> None:
+        if live is self.live:
+            self.stop_live()
+            self.show_error(error)
+
+    def choose_area(self, area: QRectF | None) -> None:
+        if self.live:
+            self.live.area = area
+
+    def on_frame(self, live: Live, image: QImage, current, new) -> None:
+        if live is not self.live:
+            return
+        self.preview.show_frame(image, current.box)
+        if current.text:
+            self.box = current.box
+        if new is None:
+            return
+        self.waiting = new.text
+        self.line = "…" if new.text else ""
+        if new.text:
+            self.source.setPlainText(new.text)
+            self.result.clear()
+            self.translate()
+
+    def follow(self) -> None:
+        """譯文跟著遊戲視窗移動，切到其他程式時隱藏。"""
+        rect = None
+        if self.live and self.line and screen_api.is_active(self.live.window):
+            rect = screen_api.rect(self.live.window)
+        if rect:
+            self.overlay.show_text(self.line, rect, self.box)
+        else:
+            self.overlay.hide()
 
     def stop_busy(self, error: Exception) -> None:
         self.busy = False
         server = self.engine.server
         if server and server.process.poll() is not None:  # 模型程式已經結束，讓使用者重新啟動
             self.running = None
-        self.refresh()
+        self.stop_live()
         self.show_error(error)
 
     def translate(self) -> None:
@@ -479,19 +609,26 @@ class Window(QMainWindow):
         if not text or not self.running or self.busy or self.loading:
             return
         self.busy = True
-        self.status.setText("正在翻譯…")
+        self.waiting = ""
         self.refresh()
 
         def finish(value: tuple[str, float]) -> None:
             self.busy = False
-            self.result.setPlainText(value[0])
-            self.status.setText(f"翻譯完成，{value[1]:.2f} 秒")
+            if self.source.toPlainText().strip() == text:
+                self.result.setPlainText(value[0])
+                self.status.setText(f"翻譯完成，{value[1]:.2f} 秒")
+                if self.line:
+                    self.line = value[0]
             self.refresh()
+            if self.waiting:  # 翻譯期間字幕又換了，直接翻最新的一句
+                self.translate()
 
         self.submit(self.work, lambda: self.engine.translate(text), finish, self.stop_busy)
 
     def closeEvent(self, event) -> None:
+        self.stop_live()
         self.hide()
+        self.overlay.close()
         self.cancel.set()
         self.engine.close()
         self.work.submit(self.engine.stop)

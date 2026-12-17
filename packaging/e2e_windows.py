@@ -1,17 +1,23 @@
-"""在 Windows 上實際操作打包後的圖形介面：下載、啟動、翻譯文字、翻譯截圖。"""
+"""在 Windows 上實際操作打包後的程式：下載模型，並即時翻譯另一個視窗裡的假遊戲。"""
 
+import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont, ImageGrab
+from PIL import ImageGrab
 from pywinauto import Desktop, mouse
 from pywinauto.keyboard import send_keys
 
 folder, output = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
 output.mkdir(parents=True, exist_ok=True)
-process = subprocess.Popen([str(folder / "GalGame翻譯器.exe")], cwd=folder)
+game_process = subprocess.Popen([sys.executable, str(Path(__file__).with_name("fake_game.py"))])
+game = Desktop(backend="uia").window(title="テストゲーム")
+game.wait("visible", 60)
+process = subprocess.Popen(
+    [str(folder / "GalGame翻譯器.exe")], cwd=folder,
+    env={**os.environ, "GALGAME_TRANSLATE_CAPTURABLE": "1" if "--show" in sys.argv else ""})
 window = Desktop(backend="uia").window(title="GalGame 翻譯器", control_type="Window")
 
 
@@ -56,52 +62,46 @@ try:
     combo.set_focus()
     send_keys("{HOME}")
     time.sleep(1)
+    print("自動選到的視窗：", control("遊戲視窗", "ComboBox").window_text(),
+          control("遊戲視窗", "ComboBox").wrapper_object().selected_text(), flush=True)
     shot("1-start")
-    control("下載").click_input()
-    time.sleep(4)
+    control("開始即時翻譯").click_input()  # 會自動下載、啟動模型，再開始翻譯
+    time.sleep(3)
     shot("2-download")
     wait(lambda: control("停止").exists(), 600, "下載並啟動模型")
-
-    for c in window.descendants():
-        print(c.element_info.control_type, c.element_info.class_name, c.window_text(), flush=True)
-    editor(0).click_input()
-    send_keys("先輩、今日も一緒に帰りませんか？")
-    wait(lambda: "先輩" in read(0), 20, "輸入日文")
-    control("翻譯").click_input()
-    wait(lambda: read(1), 120, "翻譯文字")
-    print(read(1), flush=True)
-    shot("3-text")
-
-    image = Image.new("RGB", (1280, 720), "#334466")
-    draw = ImageDraw.Draw(image)
-    draw.rectangle((0, 520, 1280, 720), fill="#101020")
-    draw.text((100, 580), "明日の放課後、駅前で待ってるね。", "white",
-              ImageFont.truetype("C:/Windows/Fonts/msgothic.ttc", 44))
-    image.save(output / "input.png")
-    subprocess.run(["powershell", "-STA", "-Command",
-                    "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;"
-                    "[Windows.Forms.Clipboard]::SetImage([Drawing.Image]::FromFile("
-                    f"'{output / 'input.png'}'))"], check=True)
-    window.set_focus()
-    control("貼上截圖").click_input()
     time.sleep(1)
-    # 截圖區在「開啟截圖」按鈕上方、模型卡片下方，依 16:9 算出圖片位置
-    top = combo.rectangle().bottom + 14 + 14
-    bottom = control("開啟截圖…").rectangle().top - 14
-    frame = window.rectangle()
-    center = (frame.left + frame.right) // 2
-    height = bottom - top
-    width = height * 16 // 9
-    mouse.press(coords=(center - width * 45 // 100, top + height * 76 // 100))
-    for step in range(1, 11):
-        mouse.move(coords=(center - width * 45 // 100 + width * 9 * step // 100,
-                           top + height * 76 // 100 + height * 18 * step // 1000))
-        time.sleep(0.05)
-    mouse.release(coords=(center + width * 45 // 100, top + height * 94 // 100))
-    wait(lambda: "放課後" in read(0), 180, "辨識截圖")
-    wait(lambda: read(1), 120, "翻譯截圖")
+
+    def play(expected, name):
+        wait(lambda: expected in read(0) and read(1), 180, f"自動翻譯：{expected}")
+        print(read(0), "=>", read(1), flush=True)
+        time.sleep(0.5)
+        overlay = Desktop(backend="win32").window(title="GalGame 譯文")
+        assert overlay.is_visible(), "沒有顯示譯文視窗"
+        print("譯文視窗", overlay.rectangle(), "遊戲", game.rectangle(), flush=True)
+        shot(name)
+
+    game.set_focus()
+    play("駅前で待ってるね", "3-live")
+    game.click_input(coords=(300, 200))
+    play("教室を出ていった", "4-next")
+    game.click_input(coords=(300, 200))
+    play("一緒に帰ろうか", "5-next")
+    time.sleep(4)
+    assert "一緒に帰ろうか" in read(0), "字幕沒變，卻換成別的內容"
+
+    window.set_focus()
+    time.sleep(1)
+    assert not Desktop(backend="win32").window(title="GalGame 譯文", visible_only=True).exists(), \
+        "離開遊戲後譯文沒有隱藏"
+    shot("6-back")
+    control("停止即時翻譯").click_input()
+    wait(lambda: control("開始即時翻譯").exists(), 10, "停止即時翻譯")
+    editor(0).click_input()
+    send_keys("^a先輩、今日も一緒に帰りませんか？")
+    control("翻譯").click_input()
+    wait(lambda: "先輩" in read(0) and read(1)
+         and window.child_window(title_re="翻譯完成.*", control_type="Text").exists(), 60, "手動翻譯")
     print(read(0), "=>", read(1), flush=True)
-    shot("4-image")
 
     window.close()
     process.wait(30)
@@ -113,5 +113,6 @@ except Exception:
     shot("failed")
     raise
 finally:
+    game_process.kill()
     if process.poll() is None:
         process.kill()
