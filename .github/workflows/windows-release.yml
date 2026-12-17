@@ -2,7 +2,7 @@ name: Windows 打包
 
 on:
   push:
-    branches: ["feature/live"]
+    branches: ["feature/choices"]
     tags: ["v*"]
 
 permissions:
@@ -28,6 +28,13 @@ jobs:
         run: python -m unittest discover -s tests
       - name: 打包
         run: |
+          # 粉圓體（jf open 粉圓，SIL OFL 1.1），固定版本並核對內容
+          mkdir build-fonts
+          base=https://raw.githubusercontent.com/google/fonts/0e26f5a8fa4f3181f7a38b52bd0107a214744507/ofl/huninn
+          curl -fsSL -o build-fonts/Huninn-Regular.ttf $base/Huninn-Regular.ttf
+          curl -fsSL -o build-fonts/OFL.txt $base/OFL.txt
+          test "$(git hash-object --no-filters build-fonts/Huninn-Regular.ttf)" = 431166640573180f0d67b9bcdb99c2c840332d0d
+          python packaging/make_icon.py app.ico
           pyinstaller --noconfirm packaging/app.spec
           cp -r samples packaging/使用說明.txt dist/galgame-translate/
       - name: 測試打包後的程式

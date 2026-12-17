@@ -10,7 +10,9 @@ LINES = [
     ("美咲", "「明日の放課後、駅前で待ってるね。」"),
     ("", "彼女はそう言って、夕焼けの教室を出ていった。"),
     ("春人", "「やっぱり、今日は一緒に帰ろうか？」"),
+    ("美咲", "「うん。どこに寄っていく？」"),
 ]
+CHOICES = ["駅前の喫茶店に行く", "本屋に寄る", "まっすぐ家に帰る"]  # 最後一句會出現選項
 
 
 class Game(QWidget):
@@ -38,6 +40,14 @@ class Game(QWidget):
         painter.fillRect(0, 370, 960, 170, QColor(16, 16, 32))
         painter.setPen(QColor("white"))
         name, text = LINES[self.index]
+        if self.index == len(LINES) - 1 and self.shown > len(text) + 10:
+            font = QFont("Yu Gothic UI")
+            font.setPixelSize(24)
+            painter.setFont(font)
+            for i, choice in enumerate(CHOICES):
+                box = QRect(280, 90 + i * 80, 400, 50)
+                painter.fillRect(box, QColor(16, 16, 32, 220))
+                painter.drawText(box, Qt.AlignmentFlag.AlignCenter, choice)
         for size, area, content in (
             (22, QRect(80, 380, 300, 34), name),
             (28, QRect(80, 420, 700, 90), text[:self.shown]),

@@ -48,3 +48,9 @@ class Translator:
         result = self._cache[text]
         self._history = [*self._history[-CONTEXT_LINES:], (text, result)]
         return result
+
+    def choice(self, text: str) -> str:
+        """翻譯選項：參考前文，但不算進劇情。"""
+        if text not in self._cache:
+            self._cache[text] = self._translate(text, self._history[-CONTEXT_LINES:])
+        return self._cache[text]

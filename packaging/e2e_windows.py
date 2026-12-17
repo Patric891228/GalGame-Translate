@@ -29,14 +29,19 @@ def control(title, kind="Button"):
     return window.child_window(title=title, control_type=kind)
 
 
-def editor(index):
-    """0 是日文原文，1 是中文譯文，依左右位置排列。"""
-    found = [c for c in window.descendants() if c.element_info.class_name == "QPlainTextEdit"]
-    return sorted(found, key=lambda c: c.rectangle().left)[index]
+def read(name):
+    """依物件名稱讀取介面上的文字：source 是日文原文，translation 是譯文。"""
+    for item in window.descendants():
+        if item.element_info.automation_id.endswith(name):
+            kind = item.element_info.control_type
+            return item.iface_value.CurrentValue if kind == "Edit" else item.window_text()
+    return ""
 
 
-def read(index):
-    return editor(index).iface_text.DocumentRange.GetText(-1).strip()
+def overlays():
+    """目前看得到的譯文視窗，由上到下。"""
+    found = Desktop(backend="win32").windows(title="GalGame 譯文", visible_only=True)
+    return sorted((item.rectangle() for item in found), key=lambda area: area.top)
 
 
 def wait(condition, seconds, what):
@@ -57,51 +62,53 @@ def wait(condition, seconds, what):
 try:
     wait(lambda: window.exists(), 90, "開啟視窗")
     window.set_focus()
-    # 選最小的模型，節省測試時間
-    combo = control("翻譯模型", "ComboBox")
-    combo.set_focus()
-    send_keys("{HOME}")
-    time.sleep(1)
-    print("自動選到的視窗：", control("遊戲視窗", "ComboBox").window_text(),
-          control("遊戲視窗", "ComboBox").wrapper_object().selected_text(), flush=True)
     shot("1-start")
-    control("開始即時翻譯").click_input()  # 會自動下載、啟動模型，再開始翻譯
+    for item in window.descendants():
+        print(item.element_info.control_type, item.element_info.automation_id, item.window_text())
+    control("輕量").click_input()  # 選最小的模型，節省測試時間
+    print("自動選到的視窗：", control("遊戲視窗", "ComboBox").wrapper_object().selected_text(),
+          flush=True)
+    control("開始翻譯").click_input()  # 會自動下載、啟動模型，再開始翻譯
     time.sleep(3)
     shot("2-download")
-    wait(lambda: control("停止").exists(), 600, "下載並啟動模型")
-    time.sleep(1)
+    wait(lambda: "切回遊戲" in read("translation"), 600, "下載並啟動模型")
 
     def play(expected, name):
-        wait(lambda: expected in read(0) and read(1), 180, f"自動翻譯：{expected}")
-        print(read(0), "=>", read(1), flush=True)
-        time.sleep(0.5)
-        overlay = Desktop(backend="win32").window(title="GalGame 譯文")
-        assert overlay.is_visible(), "沒有顯示譯文視窗"
-        print("譯文視窗", overlay.rectangle(), "遊戲", game.rectangle(), flush=True)
+        wait(lambda: expected in read("source") and len(read("translation")) > 3
+             and "切回" not in read("translation"), 180, f"自動翻譯：{expected}")
+        time.sleep(2)
+        print(read("source"), "=>", read("translation"), overlays(), flush=True)
+        assert overlays(), "沒有顯示譯文視窗"
         shot(name)
 
     game.set_focus()
     play("駅前で待ってるね", "3-live")
-    game.click_input(coords=(300, 200))
+    game.click_input(coords=(300, 420))
     play("教室を出ていった", "4-next")
-    game.click_input(coords=(300, 200))
+    game.click_input(coords=(300, 420))
     play("一緒に帰ろうか？", "5-next")
-    time.sleep(4)
-    assert "一緒に帰ろうか" in read(0), "字幕沒變，卻換成別的內容"
+    game.click_input(coords=(300, 420))
+    wait(lambda: "どこに寄っていく" in read("source"), 60, "讀到選項前的對白")
+    wait(lambda: len(overlays()) == 4, 60, "三個選項與一句字幕都有譯文視窗")
+    wait(lambda: read("translation").count("\n") == 2 and "…" not in read("translation"), 60,
+         "翻譯選項")
+    print("選項 =>", read("translation").split("\n"), overlays(), flush=True)
+    shot("6-choices")
+    game.click_input(coords=(300, 420))
+    wait(lambda: len(overlays()) == 1 and "待ってるね" in read("source"), 60, "選項消失後譯文跟著消失")
 
     window.set_focus()
     time.sleep(1)
-    assert not Desktop(backend="win32").window(
-        title="GalGame 譯文", visible_only=False).is_visible(), "離開遊戲後譯文沒有隱藏"
-    shot("6-back")
-    control("停止即時翻譯").click_input()
-    wait(lambda: control("開始即時翻譯").exists(), 10, "停止即時翻譯")
-    editor(0).click_input()
-    send_keys("^a先輩、今日も一緒に帰りませんか？")
-    control("翻譯").click_input()
-    wait(lambda: "先輩" in read(0) and read(1)
-         and window.child_window(title_re="翻譯完成.*", control_type="Text").exists(), 60, "手動翻譯")
-    print(read(0), "=>", read(1), flush=True)
+    assert not overlays(), "離開遊戲後譯文沒有隱藏"
+    shot("7-back")
+    control("停止翻譯").click_input()
+    wait(lambda: control("開始翻譯").exists(), 10, "停止翻譯")
+    control("日文原文", "Edit").click_input()
+    send_keys("^a先輩、今日も一緒に帰りませんか？{ENTER}")
+    wait(lambda: "先輩" in read("source") and "回" in read("translation")
+         and "切回" not in read("translation"), 60, "手動翻譯")
+    print(read("source"), "=>", read("translation"), flush=True)
+    shot("8-typed")
 
     window.close()
     process.wait(30)

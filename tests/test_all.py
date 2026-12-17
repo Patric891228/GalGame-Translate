@@ -172,25 +172,50 @@ def ocr_line(text, left, top, size):
     return {"text": text, "chars": chars, "is_vertical": False}
 
 
+def scene(text, *choices):
+    return subtitle.Scene(
+        subtitle.Subtitle(text, (100, 500, 700, 560)) if text else None,
+        tuple(subtitle.Subtitle(choice, (500, 100 + i * 80, 700, 130 + i * 80))
+              for i, choice in enumerate(choices)))
+
+
 class SubtitleTest(unittest.TestCase):
     def find(self, *lines):
-        return subtitle.find(subtitle.to_lines([ocr_line(*line) for line in lines]))
+        return subtitle.find(subtitle.to_lines([ocr_line(*line) for line in lines]), 1920)
 
     def test_picks_dialogue_and_speaker(self):
         found = self.find(
             ("クイックセーブ", 1700, 1040, 18), ("Auto", 1700, 900, 30),
             ("美咲", 300, 770, 36), ("今日は、一緒に帰ろうって", 300, 850, 44),
-            ("言ったよね？」", 300, 910, 44))
+            ("言ったよね？」", 300, 910, 44)).subtitle
         self.assertEqual(found.text, "美咲「今日は、一緒に帰ろうって言ったよね？」")
         self.assertEqual(found.box, (300, 770, 828, 954))
 
     def test_short_line_beats_name_and_menu(self):
         found = self.find(("アトリ", 200, 490, 26), ("「ハイ！」", 250, 550, 20),
-                          ("設定", 1200, 690, 20))
+                          ("設定", 1200, 690, 20)).subtitle
         self.assertEqual(found.text, "アトリ「ハイ！」")
 
     def test_ignores_screens_without_japanese(self):
-        self.assertIsNone(self.find(("NEW GAME", 300, 300, 40), ("設定", 300, 400, 40)))
+        self.assertEqual(self.find(("NEW GAME", 300, 300, 40), ("設定", 300, 400, 40)),
+                         subtitle.Scene())
+
+    def test_choices_with_and_without_dialogue(self):
+        choices = [("一緒に帰る", 860, 300, 40), ("先に帰ってもらう", 800, 420, 40),
+                   ("教室に残る", 860, 540, 40)]
+        dialogue = [("美咲", 300, 770, 36), ("「今日はどうする？」", 300, 850, 44)]
+        texts = [choice[0] for choice in choices]
+        scene = self.find(*choices, *dialogue, ("オート", 1750, 1000, 24))
+        self.assertEqual([choice.text for choice in scene.choices], texts)
+        self.assertEqual(scene.subtitle.text, "美咲「今日はどうする？」")
+        scene = self.find(*choices, ("オート", 1750, 1000, 24))
+        self.assertEqual([choice.text for choice in scene.choices], texts)
+        self.assertIsNone(scene.subtitle)
+
+    def test_paragraph_is_not_choices(self):
+        scene = self.find(*((f"これは長い文章の{i}行目で", 600, 200 + i * 70, 44) for i in range(4)))
+        self.assertEqual(scene.choices, ())
+        self.assertEqual(scene.subtitle.text.count("行目"), 4)
 
     def test_watcher_reports_each_finished_line_once(self):
         """畫面左上角的像素值代表目前顯示的字幕。"""
@@ -200,12 +225,12 @@ class SubtitleTest(unittest.TestCase):
         def recognize(image):
             calls.append(1)
             text = lines[int(image[0, 0, 0])]
-            return subtitle.Subtitle(text, (0, 0, 80, 20)) if text else None
+            return scene(text)
 
         watcher = subtitle.Watcher(recognize)
         seen = []
         for value in [0, 0, 0, 50, 100, 100, 100, 100, 200, 200, 200] + [0] * 6:
-            new = watcher.feed(np.full((40, 80, 3), value, np.uint8))
+            new = watcher.feed(np.full((600, 800, 3), value, np.uint8)).subtitle
             if new is not None:
                 seen.append(new.text)
         self.assertEqual(seen, ["おはよう、美咲。", "また明日、学校でね。", ""])
@@ -214,9 +239,21 @@ class SubtitleTest(unittest.TestCase):
     def test_watcher_keeps_last_character(self):
         line = "やっぱり、今日は一緒に帰ろうか？"
         texts = iter([line[:-2], line[:-1], line, line])
-        watcher = subtitle.Watcher(lambda _: subtitle.Subtitle(next(texts), (0, 0, 80, 20)))
-        seen = [watcher.feed(np.full((40, 80, 3), shade, np.uint8)) for shade in (0, 50, 100, 150)]
+        watcher = subtitle.Watcher(lambda _: scene(next(texts)))
+        seen = [watcher.feed(np.full((600, 800, 3), shade, np.uint8)).subtitle
+                for shade in (0, 50, 100, 150)]
         self.assertEqual([new.text for new in seen if new], [line])
+
+    def test_watcher_reports_choices_once_and_when_gone(self):
+        shown = scene("どうする？", "はい", "いいえ")
+        scenes = {0: scene("どうする？"), 100: shown, 200: scene("")}
+        watcher = subtitle.Watcher(lambda image: scenes[int(image[0, 0, 0])])
+        seen = []
+        for value in [0] * 3 + [100] * 6 + [200] * 6:
+            update = watcher.feed(np.full((600, 800, 3), value, np.uint8))
+            if update.choices is not None:
+                seen.append([choice.text for choice in update.choices])
+        self.assertEqual(seen, [["はい", "いいえ"], []])
 
     def test_similar_text_is_not_translated_again(self):
         self.assertTrue(subtitle._similar("今日は一緒に帰ろうって言ったよね？", "今日は一緒に帰ろうって言ったよね"))
@@ -224,7 +261,7 @@ class SubtitleTest(unittest.TestCase):
 
 
 try:
-    from galgame_translate import gui
+    from galgame_translate import gui, session
 except ImportError:
     gui = None
 
@@ -232,11 +269,10 @@ except ImportError:
 @unittest.skipUnless(gui, "沒有安裝 PySide6")
 class GuiTest(unittest.TestCase):
     def test_live_translation(self):
-        from PySide6.QtCore import QRectF, QSettings
+        from PySide6.QtCore import QSettings
         from PySide6.QtTest import QTest
 
-        app = gui.QApplication.instance() or gui.QApplication([])
-        app.setStyleSheet(gui.STYLE)
+        gui.prepare_app()
         folder = Path(self.enterContext(tempfile.TemporaryDirectory(ignore_cleanup_errors=True)))
         settings = QSettings(str(folder / "settings.ini"), QSettings.Format.IniFormat)
         settings.setValue("folder", str(folder))
@@ -246,57 +282,73 @@ class GuiTest(unittest.TestCase):
 
         def recognize(image):
             game.shapes.append(image.shape)
-            return subtitle.Subtitle(game.text, (100, 500, 700, 560)) if game.text else None
+            return game.scene
 
         def wait(condition):
             deadline = time.monotonic() + 20
             while not condition() and time.monotonic() < deadline:
                 QTest.qWait(20)
-            self.assertTrue(condition(), window.status.text())
+            self.assertTrue(condition(), text_box.translation.text())
 
         with (mock.patch.object(bench_translate, "Server", lambda _, *rest: real(FAKE, *rest)),
               mock.patch.object(download, "has_model", lambda *_: True),
               mock.patch.object(download, "find_server", lambda _: Path("x")),
               mock.patch.object(gui, "screen_api", game),
-              mock.patch.object(gui, "load_recognizer", lambda: recognize)):
+              mock.patch.object(session, "screen_api", game),
+              mock.patch.object(session, "load_recognizer", lambda: recognize)):
             window = gui.Window(settings)
             window.show()
+            text_box, overlay = window.stage.text_box, window.overlay
             self.assertEqual(window.games.currentText(), "遊戲")
-            window.live_button.click()  # 模型還沒啟動，會先啟動再開始
-            wait(lambda: window.live)
-            self.assertEqual(window.live_button.text(), "停止即時翻譯")
-            wait(lambda: window.overlay.text == "譯:おはよう、美咲。")
-            self.assertTrue(window.overlay.isVisible())
+            window.primary.click()  # 模型還沒啟動，會先啟動再開始
+            self.assertEqual(window.primary.text(), "停止翻譯")
+            wait(lambda: overlay.subtitle.text == "譯:おはよう。")
+            self.assertTrue(overlay.subtitle.isVisible())
+            self.assertEqual(text_box.translation.text(), "譯:おはよう。")
 
-            game.text = "また明日。"
-            game.shade = 90
-            wait(lambda: window.overlay.text == "譯:また明日。")
+            game.change(scene("どうする？", "帰る", "残る"))
+            wait(lambda: [label.text for label in overlay.choices] == ["譯:帰る", "譯:残る"])
+            self.assertTrue(all(label.isVisible() for label in overlay.choices))
+            self.assertEqual(overlay.subtitle.text, "譯:どうする？")
+            first, second = (label.geometry() for label in overlay.choices)
+            self.assertEqual(first.left(), second.left())
+            self.assertFalse(first.intersects(second))
+
+            game.change(scene("また明日。"))
+            wait(lambda: overlay.subtitle.text == "譯:また明日。")
+            wait(lambda: not any(label.isVisible() for label in overlay.choices))
             game.active = False
-            wait(lambda: not window.overlay.isVisible())
+            wait(lambda: not overlay.subtitle.isVisible())
             game.active = True
-            wait(lambda: window.overlay.isVisible())
+            wait(lambda: overlay.subtitle.isVisible())
 
-            window.preview.selected.emit(QRectF(0.5, 0.5, 0.5, 0.25))
+            window.select("1.8b-q4")  # 翻譯中換模型，會自動接手
+            wait(lambda: window.running == "1.8b-q4")
+            self.assertIsNotNone(window.live)
+            game.change(scene("新しいモデル。"))
+            wait(lambda: overlay.subtitle.text == "譯:新しいモデル。")
+
+            window.stage.selected.emit((0.5, 0.5, 1.0, 0.75))
             wait(lambda: (181, 640, 3) in game.shapes)
 
             game.open = False
             wait(lambda: window.live is None)
-            self.assertFalse(window.overlay.isVisible())
-            self.assertIn("關閉", window.status.text())
+            self.assertFalse(overlay.subtitle.isVisible())
+            self.assertIn("關閉", text_box.translation.text())
 
-            window.source.setPlainText("おはよう")
-            window.translate_button.click()
-            wait(lambda: window.result.toPlainText() == "譯:おはよう")
+            window.source.setText("先輩、おはよう")
+            window.source.returnPressed.emit()
+            wait(lambda: text_box.translation.text() == "譯:先輩、おはよう")
             process = window.engine.server.process
             window.close()
             self.assertIsNotNone(process.poll())
 
     def test_captured_overlay_is_erased(self):
         api = mock.Mock(is_visible=lambda _: True, rect=lambda _: (90, 190, 50, 30))
-        with mock.patch.object(gui, "screen_api", api):
+        with mock.patch.object(session, "screen_api", api):
             pixels = np.full((200, 300, 3), 255, np.uint8)
-            live = gui.Live(1, mock.Mock(captured=5), None, None)
-            live._erase_overlay(pixels, (100, 100, 300, 200))
+            live = session.Live(1, lambda: [5], None, None)
+            live._erase_overlays(pixels, (100, 100, 300, 200))
         self.assertEqual(int((pixels == 0).sum()), 40 * 30 * 3)
         self.assertEqual(pixels[90, 0, 0], 0)
 
@@ -313,16 +365,31 @@ class GuiTest(unittest.TestCase):
         above = overlay_window.place(game, QRect(100, 500, 600, 60), QSize(400, 80))
         self.assertEqual((above.x(), above.y()), (100, 412))
         below = overlay_window.place(game, QRect(100, 10, 600, 60), QSize(400, 80))
-        self.assertEqual((below.x(), below.y()), (100, 77))
+        self.assertEqual((below.x(), below.y()), (100, 79))
+        boxes = [QRect(500, 100, 200, 30), QRect(520, 180, 160, 30)]
+        self.assertEqual(overlay_window.choice_column(game, boxes, 300), 729)
+        wide = [QRect(340, 100, 700, 30), QRect(340, 180, 700, 30)]
+        self.assertEqual(overlay_window.choice_column(game, wide, 300), 10)
+
+    def test_split_speaker(self):
+        from galgame_translate.overlay_window import split_speaker
+
+        self.assertEqual(split_speaker("美咲：「你好」"), ("美咲", "「你好」"))
+        self.assertEqual(split_speaker("美咲「你好」"), ("美咲", "「你好」"))
+        self.assertEqual(split_speaker("她說：「你好」"), ("她說", "「你好」"))
+        self.assertEqual(split_speaker("夕陽很刺眼。"), ("", "夕陽很刺眼。"))
 
 
 class FakeGame:
     """代替 Windows 擷取介面的假遊戲。"""
 
     def __init__(self):
-        self.text, self.shade = "おはよう、美咲。", 10
+        self.scene, self.shade = scene("おはよう。"), 10
         self.open = self.active = True
         self.shapes = []
+
+    def change(self, new):
+        self.scene, self.shade = new, (self.shade + 60) % 250
 
     def windows(self):
         return [mock.Mock(id=7, title="遊戲")]

@@ -6,3 +6,7 @@ models/
 results/
 screenshots/
 Test_Pic/
+
+# 打包時產生
+build-fonts/
+app.ico
