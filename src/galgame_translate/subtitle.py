@@ -122,6 +122,7 @@ def find(lines: list[Line]) -> Subtitle | None:
         if above:
             name = max(above, key=lambda line: line.box[3])
     text = _join(name.text if name else "", "".join(line.text for line in body))
+    text = text.translate({ord("?"): "？", ord("!"): "！"})  # MeikiOCR 一律輸出半形
     return Subtitle(text, _union([*body, name] if name else body))
 
 
