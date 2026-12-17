@@ -211,6 +211,13 @@ class SubtitleTest(unittest.TestCase):
         self.assertEqual(seen, ["おはよう、美咲。", "また明日、学校でね。", ""])
         self.assertLess(len(calls), 8)
 
+    def test_watcher_keeps_last_character(self):
+        line = "やっぱり、今日は一緒に帰ろうか？"
+        texts = iter([line[:-2], line[:-1], line, line])
+        watcher = subtitle.Watcher(lambda _: subtitle.Subtitle(next(texts), (0, 0, 80, 20)))
+        seen = [watcher.feed(np.full((40, 80, 3), shade, np.uint8)) for shade in (0, 50, 100, 150)]
+        self.assertEqual([new.text for new in seen if new], [line])
+
     def test_similar_text_is_not_translated_again(self):
         self.assertTrue(subtitle._similar("今日は一緒に帰ろうって言ったよね？", "今日は一緒に帰ろうって言ったよね"))
         self.assertFalse(subtitle._similar("はい。", "はい"))

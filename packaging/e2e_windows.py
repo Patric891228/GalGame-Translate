@@ -85,14 +85,14 @@ try:
     game.click_input(coords=(300, 200))
     play("教室を出ていった", "4-next")
     game.click_input(coords=(300, 200))
-    play("一緒に帰ろうか", "5-next")
+    play("一緒に帰ろうか？", "5-next")
     time.sleep(4)
     assert "一緒に帰ろうか" in read(0), "字幕沒變，卻換成別的內容"
 
     window.set_focus()
     time.sleep(1)
-    assert not Desktop(backend="win32").window(title="GalGame 譯文", visible_only=True).exists(), \
-        "離開遊戲後譯文沒有隱藏"
+    assert not Desktop(backend="win32").window(
+        title="GalGame 譯文", visible_only=False).is_visible(), "離開遊戲後譯文沒有隱藏"
     shot("6-back")
     control("停止即時翻譯").click_input()
     wait(lambda: control("開始即時翻譯").exists(), 10, "停止即時翻譯")

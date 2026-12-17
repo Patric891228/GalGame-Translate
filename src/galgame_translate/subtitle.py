@@ -160,15 +160,15 @@ class Watcher:
         if self._changed(small) or self._age >= self.RECHECK:
             self._seen, self._age = small, 0
             found = self._recognize(image) or GONE
-            if _similar(found.text, self.current.text):
-                found = Subtitle(self.current.text, found.box)
-            else:
+            # 逐字顯示時長度會變，要等到連續兩次一樣長才算顯示完畢
+            if len(found.text) != len(self.current.text) or not _similar(
+                    found.text, self.current.text):
                 self._count = 0
             self.current = found
         self._count += 1
         # 換頁時字幕會短暫消失，多等一下再清掉譯文
         needed = self._settle if self.current.text else self._settle + 2
-        if self._count < needed or self.current.text == self._reported:
+        if self._count < needed or _similar(self.current.text, self._reported):
             return None
         self._reported = self.current.text
         return self.current
