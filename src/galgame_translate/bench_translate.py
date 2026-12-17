@@ -67,6 +67,16 @@ def build_request(model: Path, text: str, history: list[tuple[str, str]], glossa
     }
 
 
+def warm_up(server, model: Path) -> float:
+    """先送出長短不一的內容，讓 GPU 的一次性準備在啟動時完成。回傳花費秒數。"""
+    line = "美咲「ねえ、明日の放課後、みんなで一緒に駅前の喫茶店に行ってみない？」"
+    start = time.perf_counter()
+    for count in (0, 1, CONTEXT_LINES, CONTEXT_LINES * 2, CONTEXT_LINES * 4):
+        server.chat(build_request(model, line, [(line, line)] * count, {"美咲": "美咲"}))
+    server.chat(build_request(model, "うん。", [], {}))
+    return time.perf_counter() - start
+
+
 def load_samples(path: Path) -> tuple[dict, list[str]]:
     data = json.loads(path.read_text(encoding="utf-8-sig"))
     return data.get("glossary", {}), data["lines"]
@@ -89,6 +99,7 @@ class Server:
             stderr=subprocess.STDOUT,
         )
         self.timeout = timeout
+        self.timings: dict = {}  # 最近一次請求的耗時，由 llama-server 回報
 
     def __enter__(self):
         try:
@@ -130,7 +141,9 @@ class Server:
             headers={"Content-Type": "application/json"},
         )
         with urllib.request.urlopen(request, timeout=300) as response:
-            return json.load(response)["choices"][0]["message"]["content"].strip()
+            result = json.load(response)
+        self.timings = result.get("timings", {})
+        return result["choices"][0]["message"]["content"].strip()
 
 
 def _to_traditional():
@@ -149,7 +162,7 @@ def run(command: list[str], models: list[Path], samples: Path, gpu_layers: int, 
         convert = _to_traditional() if is_sakura(model) else lambda text: text
         history: list[tuple[str, str]] = []
         with Server(command, model, gpu_layers) as server:
-            server.chat(build_request(model, "おはよう。", [], {}))  # 暖機，不計時
+            print(f"{model.name}: 暖機 {warm_up(server, model):.1f} 秒", flush=True)
             for line in lines:
                 payload = build_request(model, line, history[-CONTEXT_LINES:], glossary)
                 start = time.perf_counter()
@@ -157,12 +170,16 @@ def run(command: list[str], models: list[Path], samples: Path, gpu_layers: int, 
                 elapsed = time.perf_counter() - start
                 history.append((line, result))
                 rows.append(
-                    {"model": model.name, "seconds": elapsed, "source": line,
-                     "translation": convert(result)}
+                    {"model": model.name, "seconds": elapsed,
+                     "prompt_tokens": server.timings.get("prompt_n"),
+                     "prompt_ms": server.timings.get("prompt_ms"),
+                     "output_tokens": server.timings.get("predicted_n"),
+                     "output_ms": server.timings.get("predicted_ms"),
+                     "source": line, "translation": convert(result)}
                 )
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("w", encoding="utf-8-sig", newline="") as file:
-        writer = csv.DictWriter(file, fieldnames=["model", "seconds", "source", "translation"])
+        writer = csv.DictWriter(file, fieldnames=rows[0].keys())
         writer.writeheader()
         writer.writerows(rows)
     return rows
