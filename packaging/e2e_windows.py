@@ -31,13 +31,16 @@ def control(title, kind="Button"):
     return window.child_window(title=title, control_type=kind)
 
 
+def find(name):
+    """依物件名稱尋找：source 是日文原文，translation 是譯文。"""
+    return next(item for item in window.descendants()
+                if item.element_info.automation_id.endswith(name))
+
+
 def read(name):
-    """依物件名稱讀取介面上的文字：source 是日文原文，translation 是譯文。"""
-    for item in window.descendants():
-        if item.element_info.automation_id.endswith(name):
-            kind = item.element_info.control_type
-            return item.iface_value.CurrentValue if kind == "Edit" else item.window_text()
-    return ""
+    item = find(name)
+    edit = item.element_info.control_type == "Edit"
+    return item.iface_value.CurrentValue if edit else item.window_text()
 
 
 def overlays():
@@ -67,7 +70,7 @@ try:
     shot("1-start")
     for item in window.descendants():
         print(item.element_info.control_type, item.element_info.automation_id, item.window_text())
-    control("輕量").click_input()  # 選最小的模型，節省測試時間
+    control("輕量", "CheckBox").click_input()  # 選最小的模型，節省測試時間
     print("自動選到的視窗：", control("遊戲視窗", "ComboBox").wrapper_object().selected_text(),
           flush=True)
     control("開始翻譯").click_input()  # 會自動下載、啟動模型，再開始翻譯
@@ -108,7 +111,7 @@ try:
     shot("7-back")
     control("停止翻譯").click_input()
     wait(lambda: control("開始翻譯").exists(), 10, "停止翻譯")
-    control("日文原文", "Edit").click_input()
+    find("source").click_input()
     send_keys("^a先輩、今日も一緒に帰りませんか？{ENTER}")
     wait(lambda: "先輩" in read("source") and "回" in read("translation")
          and "切回" not in read("translation"), 60, "手動翻譯")

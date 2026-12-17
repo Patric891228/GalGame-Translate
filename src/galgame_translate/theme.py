@@ -123,8 +123,8 @@ def paint_dusk(painter: QPainter, area: QRect) -> None:
         left, step = float(x), 0
         while left < x + width:
             step += 1
-            wide = width * (0.035 + (step * seed * 7 % 11) / 260)
-            tall = height * tallest * (0.35 + (step * seed * 5 % 13) / 20)
+            wide = width * (0.035 + (step * step * seed * 7 + step) % 11 / 260)
+            tall = height * tallest * (0.35 + (step * step * step * seed + step * 5) % 13 / 20)
             painter.drawRect(QRectF(left, horizon - tall, wide + 1, tall + 2))
             left += wide
     painter.fillRect(QRectF(x, horizon, width, y + height - horizon), QColor("#2C2149"))

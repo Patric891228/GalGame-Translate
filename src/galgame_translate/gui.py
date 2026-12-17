@@ -329,10 +329,11 @@ class Window(QMainWindow):
         self.note = QLabel(objectName="note")
         self.note.setContentsMargins(26, 0, 24, 14)
         root.addWidget(self.note)
+        self.primary.setFocus()
 
     def welcome(self) -> None:
         self.stage.text_box.show_text(
-            "先開啟遊戲，再按右下角的「開始翻譯」。切回遊戲後，字幕和選項旁邊就會出現中文。", "")
+            "先開啟遊戲，再按「開始翻譯」。切回遊戲後，中文會出現在字幕和選項旁邊。", "")
 
     def fill_menu(self) -> None:
         self.menu.clear()
