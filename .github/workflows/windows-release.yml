@@ -1,0 +1,66 @@
+name: Windows 打包
+
+on:
+  push:
+    branches: ["feature/windows-release"]
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install ".[meiki]" pyinstaller
+      - name: 單元測試
+        run: python -m unittest discover -s tests
+      - name: 打包
+        run: |
+          pyinstaller --noconfirm --console --name galgame-translate \
+            --collect-all meikiocr packaging/launcher.py
+          cp -r samples packaging/使用說明.txt dist/galgame-translate/
+      - name: 測試打包後的程式
+        run: |
+          cd dist/galgame-translate
+          ./galgame-translate.exe hardware
+          python - <<'PY'
+          import cv2, numpy as np, os
+          os.makedirs("../../ocr-check")
+          image = np.zeros((200, 800, 3), np.uint8)
+          cv2.putText(image, "HELLO 123", (40, 120), cv2.FONT_HERSHEY_SIMPLEX, 2, (255, 255, 255), 4)
+          cv2.imwrite("../../ocr-check/check.png", image)
+          PY
+          ./galgame-translate.exe bench-ocr ../../ocr-check --output ../../ocr-check/result.csv
+          cat ../../ocr-check/result.csv
+          grep -q 123 ../../ocr-check/result.csv
+          curl -sSL -o ../../llama.zip https://github.com/ggml-org/llama.cpp/releases/download/b13361/llama-b13361-bin-win-vulkan-x64.zip
+          mkdir ../../llama && (cd ../../llama && 7z x -y ../llama.zip > /dev/null && ls | head -50)
+          curl -sSL -o ../../hy.gguf https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF/resolve/main/Hy-MT2-1.8B-Q4_K_M.gguf
+          ./galgame-translate.exe bench-translate ../../hy.gguf --server ../../llama/llama-server.exe \
+            --gpu-layers 0 --output ../../translate.csv
+          cat ../../translate.csv
+      - name: 壓縮
+        run: cd dist && 7z a ../galgame-translate-windows-x64.zip galgame-translate && ls -l ../*.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: galgame-translate-windows-x64
+          path: |
+            galgame-translate-windows-x64.zip
+            translate.csv
+      - name: 發布 Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" galgame-translate-windows-x64.zip --prerelease \
+            --title "$GITHUB_REF_NAME 模型實測工具（Windows 測試版）" --notes-file packaging/release-notes.md
