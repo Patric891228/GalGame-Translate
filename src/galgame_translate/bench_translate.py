@@ -27,6 +27,8 @@ def is_sakura(model: Path) -> bool:
 
 def build_request(model: Path, text: str, history: list[tuple[str, str]], glossary: dict) -> dict:
     """history 為 (原文, 譯文) 清單，由舊到新。"""
+    # 只附這句出現的詞，否則小模型會把無關的人名套進譯文
+    glossary = {src: dst for src, dst in glossary.items() if src in text}
     if is_sakura(model):
         parts = []
         if history:

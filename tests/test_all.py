@@ -74,6 +74,14 @@ class TranslateTest(unittest.TestCase):
         self.assertEqual(sakura["messages"][0]["role"], "system")
         self.assertTrue(sakura["messages"][1]["content"].startswith("历史翻译：前文"))
 
+    def test_glossary_only_includes_terms_in_text(self):
+        glossary = {"美咲": "美咲", "ハルくん": "小春"}
+        for name in ("Hy-MT2.gguf", "Galtransl-v4.gguf"):
+            request = bench_translate.build_request(Path(name), "ハルくん、先輩だよ", [], glossary)
+            prompt = request["messages"][-1]["content"]
+            self.assertIn("小春", prompt)
+            self.assertNotIn("美咲", prompt)
+
     def test_run_with_fake_server(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "out" / "r.csv"
