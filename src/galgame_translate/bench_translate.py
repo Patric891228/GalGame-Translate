@@ -11,6 +11,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from .hardware import NO_WINDOW
+
 CONTEXT_LINES = 3
 
 SAKURA_SYSTEM = (
@@ -89,14 +91,16 @@ def _free_port() -> int:
 
 
 class Server:
-    def __init__(self, command: list[str], model: Path, gpu_layers: int, timeout: float = 180):
+    def __init__(self, command: list[str], model: Path, gpu_layers: int | str, timeout: float = 180):
         self.url = f"http://127.0.0.1:{(port := _free_port())}"
         self.log = tempfile.TemporaryFile()
         self.process = subprocess.Popen(
             [*command, "-m", str(model), "--host", "127.0.0.1", "--port", str(port),
              "-ngl", str(gpu_layers), "-c", "4096", "-np", "1"],
+            stdin=subprocess.DEVNULL,
             stdout=self.log,
             stderr=subprocess.STDOUT,
+            creationflags=NO_WINDOW,
         )
         self.timeout = timeout
         self.timings: dict = {}  # 最近一次請求的耗時，由 llama-server 回報

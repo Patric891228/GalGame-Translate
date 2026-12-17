@@ -35,6 +35,7 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(prog="galgame_translate")
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("gui", help="開啟圖形介面")
     commands.add_parser("hardware", help="偵測硬體並推薦模型")
 
     ocr = commands.add_parser("bench-ocr", help="比較 OCR 引擎")
@@ -51,6 +52,10 @@ def main(argv: list[str] | None = None) -> int:
     mt.add_argument("--output", type=Path, default=Path("results/translate.csv"))
 
     args = parser.parse_args(argv)
+    if args.command == "gui":
+        from .gui import main as gui
+
+        return gui()
     if args.command == "hardware":
         show_hardware()
         return 0

@@ -4,12 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "galgame-translate"
-version = "0.0.2"
+version = "0.1.0"
 description = "日文 GalGame 即時翻譯成繁體中文，全程在本機執行"
 requires-python = ">=3.10"
 dependencies = ["psutil"]
 
 [project.optional-dependencies]
+gui = ["PySide6-Essentials", "meikiocr"]
 meiki = ["meikiocr"]
 paddle = ["paddleocr", "onnxruntime"]
 manga = ["manga-ocr"]

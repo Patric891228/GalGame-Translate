@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 import psutil
 
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # 避免 Windows 跳出黑色視窗
 MIB = 1024 * 1024
 GB = 1e9  # 與模型檔大小一致，使用十進位 GB
 
@@ -58,6 +59,7 @@ def detect_gpus() -> list[Gpu]:
             text=True,
             timeout=10,
             check=True,
+            creationflags=NO_WINDOW,
         )
     except (OSError, subprocess.SubprocessError):
         return []

@@ -1,22 +1,18 @@
-GalGame Translate 模型實測工具（Windows 測試版）
+GalGame 翻譯器（Windows 測試版）
 
-這一版只用來比較 OCR 與翻譯模型，還不能在遊戲中即時翻譯。
+這一版可以翻譯文字與截圖，還不能在遊戲中即時翻譯。
 
-1. 在這個資料夾的空白處按右鍵，選「在終端機中開啟」。
+1. 雙擊「GalGame翻譯器.exe」。
+2. 選擇翻譯模型，按「下載」。下載完成後會自動啟動。
+   以前下載過的話，按「模型位置…」，選擇裡面有 models 與 llama 的資料夾。
+3. 在遊戲中按 Win + Shift + S 截圖，回來按「貼上截圖」，再拖曳框選字幕。
+   第一次辨識會下載約 46 MB 的辨識模型。
+   也可以直接輸入日文，再按「翻譯」或 Ctrl + Enter。
 
-2. 偵測硬體並查看推薦的模型（請先開著遊戲）：
+截圖、原文與譯文都只在這台電腦上處理。
+
+進階：比較模型的速度與品質，可在終端機執行
    .\galgame-translate.exe hardware
+   .\galgame-translate.exe bench-translate models/模型檔名.gguf --server llama/llama-server.exe
 
-3. 下載 llama.cpp 與翻譯模型：
-   mkdir models, llama
-   curl.exe -L -o llama.zip https://github.com/ggml-org/llama.cpp/releases/download/b13361/llama-b13361-bin-win-vulkan-x64.zip
-   tar -xf llama.zip -C llama
-   curl.exe -L -o models/Hy-MT2-1.8B-Q8_0.gguf https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF/resolve/main/Hy-MT2-1.8B-Q8_0.gguf
-
-4. 測試翻譯速度與品質：
-   .\galgame-translate.exe bench-translate models/Hy-MT2-1.8B-Q8_0.gguf --server llama/llama-server.exe
-
-5. 測試 OCR（第一次會下載約 46 MB 的模型）：
-   .\galgame-translate.exe bench-ocr 截圖資料夾 --crop 0,0.7,1,0.3
-
-結果存在 results 資料夾。
+圖形介面使用 Qt for Python（PySide6，LGPLv3）：https://doc.qt.io/qtforpython-6/

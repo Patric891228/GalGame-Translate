@@ -10,7 +10,12 @@ class Model:
     key: str
     repo: str
     filename: str
-    size_gb: float
+    size: int  # 位元組
+    sha256: str
+
+    @property
+    def size_gb(self) -> float:
+        return self.size / 1e9
 
     @property
     def vram_needed_gb(self) -> float:
@@ -27,12 +32,18 @@ _LARGE = "tencent/Hy-MT2-7B-GGUF"
 MODELS = {
     m.key: m
     for m in (
-        Model("1.8b-q4", _SMALL, "Hy-MT2-1.8B-Q4_K_M.gguf", 1.13),
-        Model("1.8b-q6", _SMALL, "Hy-MT2-1.8B-Q6_K.gguf", 1.47),
-        Model("1.8b-q8", _SMALL, "Hy-MT2-1.8B-Q8_0.gguf", 1.91),
-        Model("7b-q4", _LARGE, "Hy-MT2-7B-Q4_K_M.gguf", 4.62),
-        Model("7b-q6", _LARGE, "HY-MT2-7B-Q6_K.gguf", 6.16),
-        Model("7b-q8", _LARGE, "HY-MT2-7B-Q8_0.gguf", 7.98),
+        Model("1.8b-q4", _SMALL, "Hy-MT2-1.8B-Q4_K_M.gguf", 1133080448,
+              "dc5f44fcf1fa496ee7ad725982c0c8c553a4de00259b53af84c4b89fb0c06699"),
+        Model("1.8b-q6", _SMALL, "Hy-MT2-1.8B-Q6_K.gguf", 1474785120,
+              "d98fe604dec1f28f58f80d7d560f7177e584d3b8e5835862687660e5ff97cb40"),
+        Model("1.8b-q8", _SMALL, "Hy-MT2-1.8B-Q8_0.gguf", 1908528192,
+              "5c3fe0b1408a5ceb0143184ef247b11b579c525f4b02b060e6c851bb76fef1a4"),
+        Model("7b-q4", _LARGE, "Hy-MT2-7B-Q4_K_M.gguf", 4624648896,
+              "9f96256500f3fc1ab4d64336b58f52a949a95ad7516b0c229476eef782f9f77b"),
+        Model("7b-q6", _LARGE, "HY-MT2-7B-Q6_K.gguf", 6164482720,
+              "88ef0aba59952a4cfe4be36cb5baf797dbb370bc60e9dcbd7297036021e52831"),
+        Model("7b-q8", _LARGE, "HY-MT2-7B-Q8_0.gguf", 7981928896,
+              "58b3ad55dd6f6fa08c695cddc34fb5f8f708a844f78ae10508071914b0ed67c0"),
     )
 }
 

@@ -2,7 +2,7 @@ name: Windows 打包
 
 on:
   push:
-    branches: ["feature/windows-release"]
+    branches: ["feature/gui"]
     tags: ["v*"]
 
 permissions:
@@ -21,13 +21,14 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - run: python -m pip install ".[meiki]" pyinstaller
+      - run: python -m pip install ".[gui]" pyinstaller pywinauto pillow
       - name: 單元測試
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: python -m unittest discover -s tests
       - name: 打包
         run: |
-          pyinstaller --noconfirm --console --name galgame-translate \
-            --collect-all meikiocr packaging/launcher.py
+          pyinstaller --noconfirm packaging/app.spec
           cp -r samples packaging/使用說明.txt dist/galgame-translate/
       - name: 測試打包後的程式
         run: |
@@ -49,6 +50,18 @@ jobs:
           ./galgame-translate.exe bench-translate ../../hy.gguf --server ../../llama/llama-server.exe \
             --gpu-layers 0 --output ../../translate.csv
           cat ../../translate.csv
+      - name: 操作圖形介面
+        run: |
+          # 放在中文路徑下，確認路徑有中文也能用
+          mkdir -p "$RUNNER_TEMP/測試"
+          cp -r dist/galgame-translate "$RUNNER_TEMP/測試/"
+          python packaging/e2e_windows.py "$RUNNER_TEMP/測試/galgame-translate" screens
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screens
+          path: screens
+          if-no-files-found: ignore
       - name: 壓縮
         run: cd dist && 7z a ../galgame-translate-windows-x64.zip galgame-translate && ls -l ../*.zip
       - uses: actions/upload-artifact@v7
@@ -63,4 +76,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" galgame-translate-windows-x64.zip --prerelease \
-            --title "$GITHUB_REF_NAME 模型實測工具（Windows 測試版）" --notes-file packaging/release-notes.md
+            --title "$GITHUB_REF_NAME 圖形介面（Windows 測試版）" --notes-file packaging/release-notes.md
