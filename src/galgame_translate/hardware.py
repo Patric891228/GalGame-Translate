@@ -1,9 +1,10 @@
-"""偵測 CPU、RAM 與 NVIDIA GPU。"""
+"""偵測 CPU、RAM，以及 NVIDIA 與 AMD（僅 Linux）顯示卡。"""
 
 import platform
 import shutil
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 
 import psutil
 
@@ -43,7 +44,25 @@ def parse_nvidia_smi(output: str) -> list[Gpu]:
     return gpus
 
 
-def detect_gpus() -> list[Gpu]:
+def read_amd_gpus(drm: Path = Path("/sys/class/drm")) -> list[Gpu]:
+    """Linux 的 amdgpu 驅動會在 sysfs 提供顯示卡記憶體用量。"""
+    gpus = []
+    for total_file in sorted(drm.glob("card[0-9]*/device/mem_info_vram_total")):
+        device = total_file.parent
+        try:
+            total = int(total_file.read_text())
+            used = int((device / "mem_info_vram_used").read_text())
+        except (OSError, ValueError):
+            continue
+        try:
+            name = (device / "product_name").read_text().strip()
+        except OSError:
+            name = ""  # 多數消費級顯示卡沒有這個檔案
+        gpus.append(Gpu(name or "AMD 顯示卡", total / GB, (total - used) / GB, "amdgpu"))
+    return gpus
+
+
+def detect_nvidia_gpus() -> list[Gpu]:
     exe = shutil.which("nvidia-smi")
     if not exe:
         return []
@@ -71,5 +90,5 @@ def detect() -> Hardware:
         cpu_cores=psutil.cpu_count(logical=False) or psutil.cpu_count() or 1,
         ram_total_gb=memory.total / GB,
         ram_free_gb=memory.available / GB,
-        gpus=detect_gpus(),
+        gpus=detect_nvidia_gpus() + read_amd_gpus(),
     )

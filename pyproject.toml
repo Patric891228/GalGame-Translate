@@ -14,6 +14,7 @@ meiki = ["meikiocr"]
 paddle = ["paddleocr", "onnxruntime"]
 manga = ["manga-ocr"]
 sakura = ["opencc"]
+live = ["meikiocr", "PySide6-Essentials"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

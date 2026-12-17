@@ -2,10 +2,14 @@ import csv
 import sys
 import tempfile
 import unittest
+from array import array
 from pathlib import Path
 
 from galgame_translate import bench_ocr, bench_translate, hardware
+from galgame_translate.live import TextWatcher, Translator
 from galgame_translate.models import MODELS, recommend
+from galgame_translate.overlay import place
+from galgame_translate.x11 import Window, find_window
 
 ROOT = Path(__file__).parent.parent
 FAKE = [sys.executable, str(Path(__file__).parent / "fake_llama_server.py")]
@@ -19,6 +23,16 @@ class HardwareTest(unittest.TestCase):
         self.assertEqual(len(gpus), 1)
         self.assertEqual(gpus[0].name, "NVIDIA GeForce RTX 4060 Ti")
         self.assertAlmostEqual(gpus[0].vram_free_gb, 7.34, places=2)
+
+    def test_read_amd_gpus(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for card, used in (("card0", "1000000000"), ("card1", "broken")):
+                device = Path(tmp) / card / "device"
+                device.mkdir(parents=True)
+                (device / "mem_info_vram_total").write_text("16000000000\n")
+                (device / "mem_info_vram_used").write_text(used)
+            gpus = hardware.read_amd_gpus(Path(tmp))
+        self.assertEqual([(g.vram_total_gb, g.vram_free_gb) for g in gpus], [(16, 15)])
 
     def test_detect_runs_here(self):
         self.assertGreater(hardware.detect().ram_total_gb, 0)
@@ -87,6 +101,53 @@ class TranslateTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaisesRegex(RuntimeError, "model load failed"):
                 bench_translate.run(FAKE, [Path("broken.gguf")], self.samples, 0, Path(tmp) / "r.csv")
+
+
+class LiveTest(unittest.TestCase):
+    def test_watcher_waits_for_complete_text(self):
+        texts = ["お", "おは", "おはよう", "おはよう", "おはよう", "", "", "次", "次"]
+        frames = iter(texts)
+        watcher = TextWatcher(lambda _: next(frames))
+        seen = [watcher.feed(array("b", [i])) for i in range(len(texts))]
+        self.assertEqual(
+            seen, [None, None, None, "おはよう", None, None, "", None, "次"]
+        )
+
+    def test_watcher_skips_ocr_when_image_is_unchanged(self):
+        calls = []
+        watcher = TextWatcher(lambda _: calls.append(1) or "文")
+        self.assertEqual([watcher.feed(array("b", [0])) for _ in range(3)], [None, "文", None])
+        self.assertEqual(len(calls), 1)
+
+    def test_translator_context_and_cache(self):
+        calls = []
+
+        def translate(text, history):
+            calls.append((text, [source for source, _ in history]))
+            return f"譯{text}"
+
+        translator = Translator(translate)
+        for text in ("一", "二", "二つ", "一"):
+            self.assertEqual(translator(text), f"譯{text}")
+        # 「二」是「二つ」的前半句，不當成前文；重複的「一」使用快取
+        self.assertEqual(calls, [("一", []), ("二", ["一"]), ("二つ", ["一"])])
+
+
+class WindowTest(unittest.TestCase):
+    game = Window(0x10, "ゲーム Title", 100, 50, 1000, 600)
+
+    def test_find_window(self):
+        other = Window(0x20, "Other title", 0, 0, 10, 10)
+        windows = [self.game, other]
+        self.assertEqual(find_window(windows, "0x10"), self.game)
+        self.assertEqual(find_window(windows, "ゲーム"), self.game)
+        for query in ("title", "none"):
+            with self.assertRaises(ValueError):
+                find_window(windows, query)
+
+    def test_place(self):
+        self.assertEqual(place(self.game, (0.1, 0.7, 0.8, 0.3), (400, 80)), (200, 382))
+        self.assertEqual(place(self.game, (0, 0, 1, 0.2), (400, 80)), (100, 178))
 
 
 if __name__ == "__main__":

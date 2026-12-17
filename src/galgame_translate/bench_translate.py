@@ -140,11 +140,16 @@ def _to_traditional():
     return OpenCC("s2twp").convert
 
 
+def converter(model: Path):
+    """Sakura 系列輸出簡體，需要轉成繁體；其他模型維持原樣。"""
+    return _to_traditional() if is_sakura(model) else lambda text: text
+
+
 def run(command: list[str], models: list[Path], samples: Path, gpu_layers: int, output: Path):
     glossary, lines = load_samples(samples)
     rows = []
     for model in models:
-        convert = _to_traditional() if is_sakura(model) else lambda text: text
+        convert = converter(model)
         history: list[tuple[str, str]] = []
         with Server(command, model, gpu_layers) as server:
             server.chat(build_request(model, "おはよう。", [], {}))  # 暖機，不計時
