@@ -84,9 +84,11 @@ try:
         time.sleep(2)
         print(read("source"), "=>", read("translation"), overlays(), flush=True)
         assert overlays(), "沒有顯示譯文視窗"
-        area = overlays()[0]  # 譯文底色很暗，遊戲這一帶是藍色
-        pixel = ImageGrab.grab().getpixel((area.left + 6, area.top + area.height() // 2))
-        assert (pixel[2] < 100) == shared, f"分享螢幕時的譯文顯示不符合設定：{pixel}"
+        area = overlays()[0]
+        if area.top < 400:  # 譯文底色很暗，遊戲在這個高度是藍色
+            pixel = ImageGrab.grab().getpixel((area.left + 6, area.top + 20))
+            assert (pixel[2] < 100) == shared, f"分享螢幕時的譯文顯示不符合設定：{pixel}"
+            print("OK 分享螢幕時", "看得到譯文" if shared else "看不到譯文", flush=True)
         shot(name)
 
     game.set_focus()

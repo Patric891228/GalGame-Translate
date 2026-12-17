@@ -1,17 +1,21 @@
 GalGame 翻譯器（Windows 測試版）
 
 1. 先開啟遊戲，並設成視窗或無邊框全螢幕（獨佔全螢幕可能擷取不到畫面）。
-2. 雙擊「GalGame翻譯器.exe」，選擇翻譯模型。
-   以前下載過的話，按「模型位置…」，選擇裡面有 models 與 llama 的資料夾。
-3. 確認「遊戲視窗」選到你的遊戲，按「開始即時翻譯」。
-   還沒下載的模型會自動下載並啟動。第一次還會下載約 46 MB 的文字辨識模型。
-4. 切回遊戲。程式會自動找出字幕，把譯文顯示在原文旁邊。
+2. 雙擊「GalGame翻譯器.exe」，確認左下角選到你的遊戲，再選擇輕量、平衡或高品質。
+   以前下載過模型的話，按「⋯」→「模型位置…」，選擇裡面有 models 與 llama 的資料夾。
+3. 按「開始翻譯」，再切回遊戲。中文會出現在字幕和選項旁邊。
+   還沒下載的模型會自動下載。第一次還會下載約 46 MB 的文字辨識模型。
 
-字幕找錯位置時，在預覽畫面上拖曳，指定字幕的範圍；點一下預覽畫面就恢復自動。
-目前只支援橫書字幕。遊戲畫面、原文與譯文都只在這台電腦上處理。
+「⋯」選單還可以：
+   指定翻譯模型、切換分享螢幕時要不要顯示譯文、釋放模型占用的記憶體。
+
+分享螢幕時請選「整個螢幕」，只分享遊戲視窗的話，別人看不到譯文。
+字幕找錯位置時，在翻譯器的遊戲畫面上拖曳指定範圍；點一下畫面就恢復自動。
+目前只支援橫書。遊戲畫面、原文與譯文都只在這台電腦上處理。
 
 進階：比較模型的速度與品質，可在終端機執行
    .\galgame-translate.exe hardware
    .\galgame-translate.exe bench-translate models/模型檔名.gguf --server llama/llama-server.exe
 
-圖形介面使用 Qt for Python（PySide6，LGPLv3）：https://doc.qt.io/qtforpython-6/
+介面使用 Qt for Python（PySide6，LGPLv3）：https://doc.qt.io/qtforpython-6/
+字型使用 jf open 粉圓（SIL OFL 1.1）：https://github.com/justfont/Huninn

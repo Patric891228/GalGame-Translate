@@ -103,6 +103,7 @@ class Live(threading.Thread):
                 pixels = screen_api.capture(rect)
                 if not screen_api.is_active(self.window):
                     continue
+                shown = pixels.copy()  # 預覽保留原樣，只有辨識用的畫面要塗掉譯文
                 # 擷取前後都量一次，避免譯文剛好在移動
                 _erase(pixels, rect, labels + self._overlays())
                 if area != self.area:
@@ -116,7 +117,7 @@ class Live(threading.Thread):
                                offset[0]:int(area[2] * width) + 1])
                 update = watcher.feed(part)
                 if not self.stopped.is_set():
-                    self.report(pixels, _shift(watcher.current, offset), update)
+                    self.report(shown, _shift(watcher.current, offset), update)
         except Exception as error:
             if not self.stopped.is_set():
                 self.failed(error)
